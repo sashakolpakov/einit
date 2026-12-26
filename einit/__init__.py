@@ -1,3 +1,6 @@
-from .einit import register_ellipsoid, barycentered
+"""Initial poses for rigid 3D point cloud registration."""
 
-__all__ = ["register_ellipsoid", "barycentered"]
+from .einit import RegistrationInfo, barycentered, ellipsoid_init_icp, register_ellipsoid
+
+__version__ = "0.2.0"
+__all__ = ["RegistrationInfo", "barycentered", "ellipsoid_init_icp", "register_ellipsoid"]

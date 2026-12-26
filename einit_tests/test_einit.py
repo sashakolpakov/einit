@@ -1,250 +1,162 @@
+"""Tests for unlabelled point sets, including noisy and incomplete observations."""
+
+import io
+import os
+import tarfile
+import urllib.error
+import urllib.request
+from functools import lru_cache
+from pathlib import Path
+
 import numpy as np
 import pytest
-import urllib.request
-import tarfile
-import io
+from scipy.spatial.transform import Rotation
+
 from einit import register_ellipsoid
 
 
 def apply_transform(pts, T):
-    """Apply a 4x4 homogeneous transform T to an (N,3) array of points."""
-    N = pts.shape[0]
-    homo = np.hstack([pts, np.ones((N, 1))])
-    return (T @ homo.T).T[:, :3]
+    """Apply a homogeneous transform to rows of points."""
+    return pts @ T[:3, :3].T + T[:3, 3]
 
 
-def random_rigid_transform():
-    """Generate a random rigid transformation matrix."""
-    A = np.random.normal(size=(3, 3))
-    Q, _ = np.linalg.qr(A)
-    if np.linalg.det(Q) < 0:
-        Q[:, 0] = -Q[:, 0]
-    t = np.random.uniform(-10, 10, size=(3,))
-    T = np.eye(4)
-    T[:3, :3] = Q
-    T[:3, 3] = t
-    return T
+def random_rigid_transform(rng=None):
+    """Sample a uniform rotation and translation, respecting legacy example seeds."""
+    rng = np.random if rng is None else rng
+    transform = np.eye(4)
+    transform[:3, :3] = Rotation.random(random_state=rng).as_matrix()
+    transform[:3, 3] = rng.uniform(-10, 10, size=3)
+    return transform
 
 
-def random_reflection_transform():
-    """Generate a random reflection transformation matrix."""
-    signs = np.random.choice([-1, 1], size=3)
-    D = np.diag(signs)
-    t = np.random.uniform(-5, 5, size=(3,))
-    T = np.eye(4)
-    T[:3, :3] = D
-    T[:3, 3] = t
-    return T
+def _archive_path():
+    override = os.environ.get("EINIT_BUNNY_ARCHIVE")
+    if override:
+        return Path(override).expanduser()
+    cache = Path.home() / ".cache" / "einit" / "bunny.tar.gz"
+    return cache if cache.is_file() else None
+
+
+@lru_cache(maxsize=1)
+def _bunny_vertices():
+    """Read the reconstructed mesh once per process, excluding triangle rows."""
+    path = _archive_path()
+    if path:
+        archive = tarfile.open(path, "r:gz")
+    else:
+        url = "https://graphics.stanford.edu/pub/3Dscanrep/bunny.tar.gz"
+        with urllib.request.urlopen(url, timeout=30) as response:
+            archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode="r:gz")
+    with archive:
+        with archive.extractfile("bunny/reconstruction/bun_zipper.ply") as ply:
+            vertex_count = None
+            for line in ply:
+                if line.startswith(b"element vertex "):
+                    vertex_count = int(line.split()[2])
+                if line.strip() == b"end_header":
+                    break
+            if vertex_count is None:
+                raise ValueError("Stanford Bunny mesh has no vertex count")
+            vertices = np.loadtxt(ply, max_rows=vertex_count)
+            if vertices.shape != (vertex_count, 5):
+                raise ValueError("Expected XYZ, confidence and intensity for every vertex")
+            return vertices
 
 
 def download_stanford_bunny(n_points=50000):
-    """Download the Stanford Bunny mesh, extract vertices, sample n_points."""
-    url = 'https://graphics.stanford.edu/pub/3Dscanrep/bunny.tar.gz'
-    with urllib.request.urlopen(url) as resp:
-        data = resp.read()
-    tf = tarfile.open(fileobj=io.BytesIO(data), mode='r:gz')
-    ply_member = None
-    for m in tf.getmembers():
-        if m.name.endswith('bun_zipper.ply'):
-            ply_member = m
-            break
-    if ply_member is None:
-        raise RuntimeError('Bunny PLY not found in archive')
-    f = tf.extractfile(ply_member)
-    
-    # Parse PLY - format is: x y z confidence intensity
-    header_ended = False
-    verts = []
-    for line in f:
-        line = line.decode('utf-8').strip()
-        if header_ended:
-            parts = line.split()
-            if len(parts) >= 5:  # Ensure we have all 5 values
-                x, y, z = float(parts[0]), float(parts[1]), float(parts[2])
-                verts.append([x, y, z])
-        elif line == 'end_header':
-            header_ended = True
-    
-    pts = np.array(verts)
-    
-    # Random sample if too many points
-    if pts.shape[0] > n_points:
-        idx = np.random.choice(pts.shape[0], n_points, replace=False)
-        pts = pts[idx]
-    return pts
+    """Sample coordinates from the Stanford Bunny mesh for the examples."""
+    points = _bunny_vertices()[:, :3]
+    if len(points) > n_points:
+        return points[np.random.choice(len(points), n_points, replace=False)]
+    return points.copy()
+
+
+@pytest.fixture(scope="session")
+def bunny_vertices():
+    """Allow offline runs while surfacing invalid local files and malformed data."""
+    if _archive_path():
+        return _bunny_vertices()
+    if os.environ.get("EINIT_OFFLINE") == "1":
+        pytest.skip("Set EINIT_BUNNY_ARCHIVE to run the Bunny tests offline")
+    try:
+        return _bunny_vertices()
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+        pytest.skip(f"Stanford Bunny archive unavailable ({exc})")
 
 
 def test_basic_functionality():
-    """Test basic functionality with random data."""
-    src = np.random.randn(100, 3)
-    dst = np.random.randn(100, 3)
-    T = register_ellipsoid(src, dst)
-    assert T.shape == (4, 4)
-    assert np.allclose(T[3, :], [0, 0, 0, 1])
+    rng = np.random.default_rng(1)
+    src = rng.normal(size=(100, 3))
+    dst = rng.normal(size=(80, 3))
+    transform = register_ellipsoid(src, dst)
+    assert transform.shape == (4, 4)
+    np.testing.assert_array_equal(transform[3], [0, 0, 0, 1])
+    rotation = transform[:3, :3]
+    np.testing.assert_allclose(rotation.T @ rotation, np.eye(3), atol=1e-12)
 
 
 def test_identity_transform():
-    """Test with identical point clouds."""
-    src = np.random.randn(50, 3)
-    dst = src.copy()
-    T = register_ellipsoid(src, dst)
-    np.testing.assert_allclose(T, np.eye(4), atol=1e-10)
+    src = np.random.default_rng(2).normal(size=(50, 3))
+    transform = register_ellipsoid(src, src[::-1])
+    np.testing.assert_allclose(transform, np.eye(4), atol=1e-10)
 
 
-def test_synthetic_shapes_statistical(noise_std=0.02, overlap_fraction=0.8, n_points=1000):
-    """Test synthetic shapes with statistical analysis over multiple runs."""
-    print(f"\n=== SPHERE STATISTICAL TEST (100 runs) ===")
-    print(f"Test parameters: {n_points} points, noise_std={noise_std}, overlap={overlap_fraction*100:.0f}%")
-    
-    sphere_transform_errors = []
-    sphere_clean_rmses = []
-    sphere_successes = 0
-    
+@pytest.mark.parametrize("shape", ["shell", "box"])
+def test_synthetic_shapes_statistical(shape):
+    """A shared, irregular sample breaks the underlying shape's symmetries."""
+    errors = []
     for i in range(100):
-        np.random.seed(2000 + i)
-        
-        # Generate sphere
-        phi = np.random.uniform(0, np.pi, n_points)
-        theta = np.random.uniform(0, 2*np.pi, n_points)
-        src_sphere = np.vstack([np.sin(phi)*np.cos(theta), np.sin(phi)*np.sin(theta), np.cos(phi)]).T
-        src_sphere *= np.random.uniform(3, 7, size=(n_points,1))
-        
-        T_true = random_rigid_transform()
-        dst_full = apply_transform(src_sphere, T_true)
-        noise = np.random.normal(scale=noise_std, size=dst_full.shape)
-        dst_noisy = dst_full + noise
-        mask = np.random.choice([True, False], size=(n_points,), p=[overlap_fraction, 1-overlap_fraction])
-        src_o = src_sphere[mask]
-        dst_o = dst_noisy[mask]
+        rng = np.random.default_rng(2000 + i)
+        expected = random_rigid_transform(rng)
+        if shape == "shell":
+            phi = rng.uniform(0, np.pi, 1000)
+            theta = rng.uniform(0, 2 * np.pi, 1000)
+            points = np.column_stack([
+                np.sin(phi) * np.cos(theta), np.sin(phi) * np.sin(theta), np.cos(phi)
+            ]) * rng.uniform(3, 7, size=(1000, 1))
+        else:
+            grid = np.linspace(-1, 1, 12)
+            points = np.stack(np.meshgrid(grid, grid, grid), axis=-1).reshape(-1, 3)
+            points *= [2, 1, 0.5]
+            # Exercise the reflection search with a genuinely improper transform.
+            expected[:3, 0] *= -1
 
-        min_points = min(len(src_o), len(dst_o))
-        src_o = src_o[:min_points]
-        dst_o = dst_o[:min_points]
-        
-        T_recovered = register_ellipsoid(src_o, dst_o)
-        
-        transform_error = np.linalg.norm(T_recovered - T_true, ord='fro')
-        
-        src_clean_aligned = apply_transform(src_sphere, T_recovered)
-        dst_clean = apply_transform(src_sphere, T_true)
-        clean_rmse = np.sqrt(np.mean(np.linalg.norm(src_clean_aligned - dst_clean, axis=1)**2))
-        
-        sphere_transform_errors.append(transform_error)
-        sphere_clean_rmses.append(clean_rmse)
-        
-        if transform_error < 0.05 and clean_rmse < 0.05:
-            sphere_successes += 1
-    
-    print(f"Sphere success rate: {sphere_successes}/100 = {sphere_successes}%")
-    print(f"Sphere transform error - Mean: {np.mean(sphere_transform_errors):.4f}, Std: {np.std(sphere_transform_errors):.4f}")
-    print(f"Sphere clean RMSE - Mean: {np.mean(sphere_clean_rmses):.4f}, Std: {np.std(sphere_clean_rmses):.4f}")
-    
-    print(f"\n=== CUBE STATISTICAL TEST (100 runs) ===")
-    print(f"Test parameters: {12**3} points, noise_std={noise_std}, overlap={overlap_fraction*100:.0f}%")
-    
-    cube_transform_errors = []
-    cube_clean_rmses = []
-    cube_successes = 0
-    
-    for i in range(100):
-        np.random.seed(3000 + i)
-        
-        # Generate cube
-        grid = np.linspace(-1,1,12)
-        X, Y, Z = np.meshgrid(grid, grid, grid)
-        src_cube = np.vstack([X.ravel(), Y.ravel(), Z.ravel()]).T * np.array([2,1,0.5])
-        
-        T_true = random_reflection_transform()
-        dst_full = apply_transform(src_cube, T_true)
-        noise = np.random.normal(scale=noise_std, size=dst_full.shape)
-        dst_noisy = dst_full + noise
-        mask = np.random.choice([True, False], size=(src_cube.shape[0],), p=[overlap_fraction, 1-overlap_fraction])
-        src_o = src_cube[mask]
-        dst_o = dst_noisy[mask]
+        src = points[rng.random(len(points)) < 0.8]
+        dst = apply_transform(src, expected) + rng.normal(0, 0.02, src.shape)
+        estimate = register_ellipsoid(src, rng.permutation(dst))
+        delta = apply_transform(points, estimate) - apply_transform(points, expected)
+        errors.append((np.linalg.norm(estimate - expected),
+                       np.sqrt(np.mean(np.sum(delta ** 2, axis=1)))))
 
-        min_points = min(len(src_o), len(dst_o))
-        src_o = src_o[:min_points]
-        dst_o = dst_o[:min_points]
-        
-        T_recovered = register_ellipsoid(src_o, dst_o)
-        
-        transform_error = np.linalg.norm(T_recovered - T_true, ord='fro')
-        
-        src_clean_aligned = apply_transform(src_cube, T_recovered)
-        dst_clean = apply_transform(src_cube, T_true)
-        clean_rmse = np.sqrt(np.mean(np.linalg.norm(src_clean_aligned - dst_clean, axis=1)**2))
-        
-        cube_transform_errors.append(transform_error)
-        cube_clean_rmses.append(clean_rmse)
-        
-        if transform_error < 0.05 and clean_rmse < 0.05:
-            cube_successes += 1
-    
-    print(f"Cube success rate: {cube_successes}/100 = {cube_successes}%")
-    print(f"Cube transform error - Mean: {np.mean(cube_transform_errors):.4f}, Std: {np.std(cube_transform_errors):.4f}")
-    print(f"Cube clean RMSE - Mean: {np.mean(cube_clean_rmses):.4f}, Std: {np.std(cube_clean_rmses):.4f}")
-    
-    # Assertions
-    assert sphere_successes >= 80, f"Sphere success rate {sphere_successes}% too low"
-    assert cube_successes >= 95, f"Cube success rate {cube_successes}% too low"
-    assert np.mean(sphere_transform_errors) < 0.2, f"Mean sphere transform error too high"
-    assert np.mean(cube_transform_errors) < 0.05, f"Mean cube transform error too high"
+    errors = np.array(errors)
+    successes = np.all(errors < 0.05, axis=1)
+    assert successes.sum() >= (80 if shape == "shell" else 95)
+    assert errors[:, 0].mean() < (0.2 if shape == "shell" else 0.05)
 
 
-def test_bunny_cloud_statistical(noise_std=0.02, overlap_fraction=0.8, n_points=3000):
-    """Test bunny with statistical analysis over multiple runs."""
-    print(f"\n=== BUNNY STATISTICAL TEST (100 runs) ===")
-    print(f"Test parameters: {n_points} points, noise_std={noise_std}, overlap={overlap_fraction*100:.0f}%")
-    
-    # Load bunny once
-    src = download_stanford_bunny(n_points=n_points)
-    
-    transform_errors = []
-    clean_rmses = []
-    successes = 0
-    
-    for i in range(100):
-        np.random.seed(1000 + i)  # Different seed each time
-        
-        T_true = random_rigid_transform()
-        dst = apply_transform(src, T_true)
-        noise = np.random.normal(scale=noise_std, size=dst.shape)
-        dst_noisy = dst + noise
-        mask = np.random.choice([True, False], size=(src.shape[0],), p=[overlap_fraction, 1-overlap_fraction])
-        src_o = src[mask]
-        dst_o = dst_noisy[mask]
+@pytest.mark.parametrize("independent, noise", [(False, 0.02), (True, 0.001)])
+def test_bunny_cloud_statistical(bunny_vertices, independent, noise):
+    """Stress large noise at full overlap and 1 mm noise on independent views."""
+    rng = np.random.default_rng(1000)
+    points = bunny_vertices[rng.choice(len(bunny_vertices), 3000, replace=False), :3]
+    errors = []
+    for _ in range(100):
+        expected = random_rigid_transform(rng)
+        clean = apply_transform(points, expected)
+        source_idx = rng.choice(len(points), 2400, replace=False)
+        target_idx = (rng.choice(len(points), 2400, replace=False)
+                      if independent else rng.permutation(source_idx))
+        src = points[source_idx]
+        dst = clean[target_idx]
+        dst += rng.normal(0, noise, dst.shape)
+        estimate = register_ellipsoid(src, dst, max_correspondence_distance=0.04)
+        delta = apply_transform(points, estimate) - clean
+        errors.append((np.linalg.norm(estimate - expected),
+                       np.sqrt(np.mean(np.sum(delta ** 2, axis=1)))))
 
-        min_points = min(len(src_o), len(dst_o))
-        src_o = src_o[:min_points]
-        dst_o = dst_o[:min_points]
-        
-        T_recovered = register_ellipsoid(src_o, dst_o)
-        
-        # Compute errors
-        transform_error = np.linalg.norm(T_recovered - T_true, ord='fro')
-        
-        src_clean_aligned = apply_transform(src, T_recovered)
-        dst_clean = apply_transform(src, T_true)
-        clean_rmse = np.sqrt(np.mean(np.linalg.norm(src_clean_aligned - dst_clean, axis=1)**2))
-        
-        transform_errors.append(transform_error)
-        clean_rmses.append(clean_rmse)
-        
-        # Count successes
-        if transform_error < 0.08 and clean_rmse < 0.08:
-            successes += 1
-    
-    # Print statistics
-    print(f"Success rate: {successes}/100 = {successes}%")
-    print(f"Transform error - Mean: {np.mean(transform_errors):.4f}, Std: {np.std(transform_errors):.4f}")
-    print(f"Transform error - Min: {np.min(transform_errors):.4f}, Max: {np.max(transform_errors):.4f}")
-    print(f"Clean RMSE - Mean: {np.mean(clean_rmses):.4f}, Std: {np.std(clean_rmses):.4f}")
-    print(f"Clean RMSE - Min: {np.min(clean_rmses):.4f}, Max: {np.max(clean_rmses):.4f}")
-    
-    # Should have reasonable success rate
-    assert successes >= 70, f"Success rate {successes}% too low"
-    assert np.mean(transform_errors) < 2.0, f"Mean transform error {np.mean(transform_errors):.4f} too high"
-    assert np.mean(clean_rmses) < 0.2, f"Mean clean RMSE {np.mean(clean_rmses):.4f} too high"
+    errors = np.array(errors)
+    assert np.all(errors < 0.08, axis=1).sum() >= 70
+    assert np.median(errors[:, 1]) < 0.005
 
 
 def test_subsampling_favors_close_matches_over_extra_inliers():

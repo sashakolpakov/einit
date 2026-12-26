@@ -1,338 +1,283 @@
-
-"""
-einit – Ellipsoid ICP initialization
-
-Provides register_ellipsoid(src, dst) that:
- 1. Centers src & dst by their centroids.
- 2. Computes ellipsoid matrices; eigen-decomposes to get principal axes.
- 3. Searches all 8 diagonal ±1 reflections for best alignment.
- 4. Returns a 4×4 homogeneous transform for OpenCV.
-"""
+"""Registration by global and local second moments."""
+from itertools import product
+from typing import NamedTuple, Optional, Tuple
 
 import numpy as np
 from scipy.spatial import cKDTree
 
-__all__ = ["register_ellipsoid", "barycentered"]
+from ._local import default_radius, local_candidates
+
+
+class RegistrationInfo(NamedTuple):
+    """Diagnostics for the selected pose. See the API guide for interpretation."""
+
+    success: bool
+    method: str
+    inlier_fraction: float
+    score: float
+    score_margin: Optional[float]
+    eigenvalue_gaps: Tuple[np.ndarray, np.ndarray]
+    threshold: float
+    candidates: int
+    local_attempted: bool
+
+
+class _Pose(NamedTuple):
+    rotation: np.ndarray
+    translation: np.ndarray
+    method: str
+
+
+class _Fit(NamedTuple):
+    pose: _Pose
+    fraction: float
+    score: float
+    passed: bool
+    feature_error: float
 
 
 def barycentered(points):
-    """Center point cloud around barycenter (N×3 format)"""
-    centroid = np.mean(points, axis=0)
-    return points - centroid
+    """Translate a point cloud to zero mean."""
+    return points - np.mean(points, axis=0)
+
+
+def _cloud(points, name):
+    points = np.asarray(points, dtype=float)
+    if points.ndim != 2 or points.shape[1] != 3 or len(points) < 3:
+        raise ValueError(f"{name} must be (N,3) with at least three points")
+    if not np.isfinite(points).all() or not np.any(np.ptp(points, axis=0)):
+        raise ValueError(f"{name} must be finite with nonzero spatial extent")
+    return points
+
+
+def _features(values, name, size):
+    values = np.asarray(values, dtype=float)
+    if values.ndim == 1:
+        values = values[:, None]
+    if values.ndim != 2 or not values.shape[1] or not np.isfinite(values).all():
+        raise ValueError(f"{name}_features must be a finite vector or matrix")
+    if len(values) != size:
+        raise ValueError(f"{name}_features must have the same number of rows as {name}_points")
+    return values
+
+
+def _axes(src_cov, dst_cov, positive_only):
+    """Try all axis signs allowed by handedness."""
+    _, a = np.linalg.eigh(src_cov)
+    _, b = np.linalg.eigh(dst_cov)
+    for signs in product((1, -1), repeat=3):
+        rotation = (b * signs) @ a.T
+        if not positive_only or np.linalg.det(rotation) > 0:
+            yield rotation
+
+
+def _augmented(cov, moment, weight):
+    extra = moment @ moment.T
+    if extra.trace() == 0:
+        return cov
+    return cov + weight * (cov.trace() / extra.trace()) * extra
+
+
+def _feature_rotations(x, y, f, g, weight, positive_only):
+    a, b = x.T @ barycentered(f), y.T @ barycentered(g)
+    # C_dst = R C_src preserves the direction of each invariant channel.
+    u, s, vt = np.linalg.svd(b @ a.T)
+    if s[1] > 1e-8 * s[0]:
+        if np.linalg.det(u @ vt) < 0:
+            u[:, -1] *= -1
+        yield u @ vt
+        if not positive_only:
+            u[:, -1] *= -1
+            yield u @ vt
+    yield from _axes(_augmented(x.T @ x, a, weight),
+                     _augmented(y.T @ y, b, weight), positive_only)
+
+
+def _spacing(points, tree, leafsize):
+    """Use distinct vertices without consuming the caller's random state."""
+    distances = tree.query(points, k=2)[0][:, 1]
+    if np.any(distances == 0):
+        unique = np.unique(points, axis=0)
+        distances = cKDTree(unique, leafsize=leafsize).query(unique, k=2)[0][:, 1]
+    return float(np.median(distances))
+
+
+class _Matcher:
+    """Find correspondences in a shared space and score spatial residuals."""
+
+    def __init__(self, x, y, f, g, weight, leafsize):
+        self.x, self.y = x, y
+        self.spatial = cKDTree(y, leafsize=leafsize)
+        self.query_features = None
+        self.tree = self.spatial
+        if weight:
+            std = g.std(axis=0)
+            # Bring both feature blocks into the same spatial units.
+            radius = np.median(np.linalg.norm(y, axis=1)) or np.max(abs(y))
+            scale = weight * radius / std
+            center = g.mean(axis=0)
+            self.query_features = (f - center) * scale
+            target = np.column_stack((y, (g - center) * scale))
+            self.tree = cKDTree(target, leafsize=leafsize)
+
+    def evaluate(self, pose, threshold, min_fraction):
+        xyz = self.x @ pose.rotation.T + pose.translation
+        feature_error = 0.0
+        if self.query_features is None:
+            bound = np.nextafter(threshold, np.inf)
+            distances = self.tree.query(xyz, distance_upper_bound=bound)[0]
+        else:
+            query = np.column_stack((xyz, self.query_features))
+            idx = self.tree.query(query)[1]
+            distances = np.linalg.norm(xyz - self.y[idx], axis=1)
+            # On a symmetric object, different poses can map every point
+            # exactly while swapping the colors of opposite faces.
+            feature_error = float(np.mean((self.query_features - self.tree.data[idx, 3:]) ** 2))
+        fraction = float(np.mean(distances <= threshold))
+        residual = np.minimum(distances / threshold, 1.0)
+        score = float(np.mean(residual ** 2))
+        if score < 1e-24:
+            score = 0.0
+        return _Fit(pose, fraction, score, fraction > 0 and fraction >= min_fraction, feature_error)
+
+
+def _rank(matcher, poses, threshold, min_fraction):
+    fits = [matcher.evaluate(p, threshold, min_fraction) for p in poses]
+    fits.sort(key=lambda fit: (not fit.passed, fit.score, fit.feature_error))
+    best = fits[0]
+    margin = None
+    for other in fits[1:]:
+        if other.passed != best.passed:
+            break
+        if (np.linalg.norm(other.pose.rotation - best.pose.rotation) > 1e-6 or
+                np.linalg.norm(other.pose.translation - best.pose.translation) > threshold * 1e-6):
+            margin = other.score - best.score
+            break
+    return best, margin
+
+
+def _gaps(cov):
+    values = np.linalg.eigvalsh(cov)
+    return np.diff(values) / values[-1]
 
 
 def register_ellipsoid(src_points, dst_points,
                        src_features=None, dst_features=None,
-                       feature_weight=0.0,
-                       max_correspondence_distance=None,
-                       min_inlier_fraction=0.5, leafsize=16, positive_only=False):
-    """
-    Compute initial transformation between 3D point clouds using ellipsoid analysis.
-
-    This function computes an initial rigid transformation that aligns the source
-    point cloud with the destination point cloud by analyzing their ellipsoids of
-    inertia. The algorithm uses KD-tree correspondence recovery to handle point
-    clouds with different orderings, partial overlaps, and outliers.
+                       feature_weight=0.0, max_correspondence_distance=None,
+                       min_inlier_fraction=0.5, leafsize=16, positive_only=False,
+                       *, mode="global", local_radius=None, return_info=False):
+    """Estimate an initial source-to-destination pose for rigid registration.
 
     Parameters
     ----------
-    src_points : array_like, shape (N, 3)
-        Source point cloud as N×3 array of 3D coordinates.
-    dst_points : array_like, shape (M, 3)
-        Destination point cloud as M×3 array of 3D coordinates.
-        N and M can be different (partial overlap).
-    src_features : array_like, shape (N, k), optional
-        Per-point feature vectors for the source cloud (e.g. RGB colour, LiDAR
-        intensity, surface normals).  1-D arrays of shape (N,) are accepted and
-        treated as (N, 1).  If provided, dst_features must also be given.
-    dst_features : array_like, shape (M, k), optional
-        Per-point feature vectors for the destination cloud.  Must have the same
-        number of columns as src_features.
-    feature_weight : float, default 0.0
-        Controls how strongly features influence the alignment.  0.0 (default)
-        gives the original geometry-only behaviour.  Typical useful range: 0.1–1.0.
-
-        Features enter the algorithm in two places:
-
-        1. **Ellipsoid step** – the spatial covariance is augmented by the
-           spatial-feature cross-covariance::
-
-               E_aug = P^T P  +  (feature_weight / N) * (P^T F) (P^T F)^T
-
-           This biases the principal axes toward spatial directions where features
-           vary most, breaking eigenvalue degeneracy for symmetric shapes (spheres,
-           cubes) where geometry alone gives arbitrary axes.
-
-        2. **KD-tree step** – correspondences are searched in the augmented space
-           [x, y, z, w·f₁, …, w·fₖ], so that feature similarity guides which
-           destination point is selected as nearest neighbour.  Inlier filtering
-           and error scoring remain in spatial (coordinate) units.
-
-        Features are normalised to unit standard deviation (per column, estimated
-        from dst_features) before scaling, so feature_weight is dimensionless and
-        comparable across datasets.
+    src_points, dst_points : array_like
+        Finite arrays of shape (N, 3) and (M, 3), each with at least three
+        points and nonzero extent. Order and size may differ.
+    src_features, dst_features : array_like, optional
+        Invariant channels such as RGB or intensity with one row per point.
+        A single channel may be supplied as a vector.
+    feature_weight : float, default 0
+        Nonnegative weight for feature moments and matching. Zero ignores features.
     max_correspondence_distance : float, optional
-        Maximum distance for valid point correspondences. Points farther than
-        this distance from their nearest neighbors are considered outliers.
-        If None (default), automatically estimated as 3× the median nearest-
-        neighbor distance within the destination point cloud.
-        Always interpreted in spatial (coordinate) units, even when features
-        are used.
+        Positive spatial cutoff. Defaults to three times the median spacing
+        between distinct target points. When local proposals are available,
+        the default for comparing all poses is one fifth of the patch radius.
     min_inlier_fraction : float, default 0.5
-        Minimum fraction of source points that must have valid correspondences
-        within max_correspondence_distance. Transformations with fewer inliers
-        are rejected. Must be between 0 and 1.
+        Minimum fraction of source points within the cutoff, in [0, 1].
+        A pose needs at least one inlier. If none qualify the best available
+        pose is returned with info.success false.
     leafsize : int, default 16
-        KD-tree leaf size parameter. Affects search performance vs memory usage.
-        Smaller values may improve accuracy for small point clouds but increase
-        build time. Typical range: 8-32.
+        Positive KD-tree leaf size.
     positive_only : bool, default False
-        If True, only search proper rotations (determinant +1) by considering
-        only sign combinations with an even number of negative values. This
-        prevents reflections and ensures chirality preservation. Recommended
-        when point distributions are spatially biased (e.g., bounding box overlap).
+        Restrict all poses to proper rotations. Recommended for physical scans.
+        Otherwise global hypotheses may include reflections.
+    mode : {'global', 'local', 'auto'}, default 'global'
+        Global uses principal axes and optional feature moments. Local adds
+        paired surface patches. Auto adds them only for a weak global fit.
+    local_radius : float, optional
+        Patch radius in coordinate units. Defaults to half the smaller median
+        distance to the respective cloud centroid.
+    return_info : bool, default False
+        Also return diagnostics including eligibility and the winning method.
 
     Returns
     -------
-    T : ndarray, shape (4, 4)
-        Homogeneous transformation matrix that transforms src_points to align
-        with dst_points. Apply as: dst_aligned = (src @ T[:3,:3].T) + T[:3,3]
+    T : numpy.ndarray
+        Homogeneous 4 by 4 matrix. Apply with ``src @ T[:3, :3].T + T[:3, 3]``.
+    info : RegistrationInfo
+        Returned as ``(T, info)`` only when ``return_info=True``. Passing the
+        inlier threshold does not guarantee a unique or correct pose.
 
     Raises
     ------
     ValueError
-        If input arrays don't have shape (N, 3) or (M, 3), if features are
-        supplied inconsistently, or if feature_weight is negative.
-
-    Examples
-    --------
-    Basic usage:
-
-    >>> import numpy as np
-    >>> from einit import register_ellipsoid
-    >>> src = np.random.randn(100, 3)
-    >>> dst = np.random.randn(80, 3)  # Different size OK
-    >>> T = register_ellipsoid(src, dst)
-    >>> T.shape
-    (4, 4)
-
-    With custom parameters:
-
-    >>> T = register_ellipsoid(
-    ...     src, dst,
-    ...     max_correspondence_distance=0.1,
-    ...     min_inlier_fraction=0.7,
-    ...     leafsize=8,
-    ...     positive_only=True
-    ... )
-
-    With per-point features (e.g. LiDAR intensity or RGB colour):
-
-    >>> src_intensity = np.random.rand(100, 1)   # scalar reflectance per point
-    >>> dst_intensity = np.random.rand(80, 1)
-    >>> T = register_ellipsoid(
-    ...     src, dst,
-    ...     src_features=src_intensity,
-    ...     dst_features=dst_intensity,
-    ...     feature_weight=0.3,
-    ... )
-
-    Notes
-    -----
-    The algorithm is permutation-invariant: point ordering in the input arrays
-    does not affect the result. It handles partial overlaps, noise, and outliers
-    through KD-tree correspondence recovery and distance-based filtering.
-    Eligible transformations minimize the sum of squared spatial distances,
-    with each distance capped at max_correspondence_distance.
-
-    Time complexity is O(N + M log M) where N and M are the number of points
-    in the source and destination clouds respectively.
+        For invalid data, inconsistent feature dimensions or invalid options.
     """
-    if src_points.ndim != 2 or src_points.shape[1] != 3:
-        raise ValueError("src_points must be (N,3) array")
-    if dst_points.ndim != 2 or dst_points.shape[1] != 3:
-        raise ValueError("dst_points must be (N,3) array")
+    src = _cloud(src_points, "src_points")
+    dst = _cloud(dst_points, "dst_points")
+    if mode not in ("global", "local", "auto"):
+        raise ValueError("mode must be 'global', 'local' or 'auto'")
+    if not np.isfinite(feature_weight) or feature_weight < 0:
+        raise ValueError("feature_weight must be finite and non-negative")
+    if not 0 <= min_inlier_fraction <= 1:
+        raise ValueError("min_inlier_fraction must be between 0 and 1")
+    if not isinstance(leafsize, (int, np.integer)) or leafsize < 1:
+        raise ValueError("leafsize must be a positive integer")
+    for name, value in (("max_correspondence_distance", max_correspondence_distance),
+                        ("local_radius", local_radius)):
+        if value is not None and (not np.isfinite(value) or value <= 0):
+            raise ValueError(f"{name} must be finite and positive")
+    if (src_features is None) != (dst_features is None):
+        raise ValueError("src_features and dst_features must both be provided, or neither")
+    f = g = None
+    if src_features is not None:
+        f = _features(src_features, "src", len(src))
+        g = _features(dst_features, "dst", len(dst))
+        if f.shape[1] != g.shape[1]:
+            raise ValueError("src_features and dst_features must have the same number of columns")
+    elif feature_weight:
+        raise ValueError("feature_weight requires source and destination features")
 
-    # ------------------------------------------------------------------
-    # Validate and prepare optional per-point features
-    # ------------------------------------------------------------------
-    use_features = False
-    if src_features is not None or dst_features is not None:
-        if src_features is None or dst_features is None:
-            raise ValueError(
-                "src_features and dst_features must both be provided, or neither")
-        src_features = np.asarray(src_features, dtype=float)
-        dst_features = np.asarray(dst_features, dtype=float)
-        if src_features.ndim == 1:
-            src_features = src_features.reshape(-1, 1)
-        if dst_features.ndim == 1:
-            dst_features = dst_features.reshape(-1, 1)
-        if src_features.shape[0] != src_points.shape[0]:
-            raise ValueError(
-                "src_features must have the same number of rows as src_points")
-        if dst_features.shape[0] != dst_points.shape[0]:
-            raise ValueError(
-                "dst_features must have the same number of rows as dst_points")
-        if src_features.shape[1] != dst_features.shape[1]:
-            raise ValueError(
-                "src_features and dst_features must have the same number of columns")
-        if feature_weight < 0.0:
-            raise ValueError("feature_weight must be non-negative")
-        use_features = feature_weight > 0.0
+    # Local translations are offsets from the global centroid alignment.
+    cx, cy = src.mean(0), dst.mean(0)
+    x, y = src - cx, dst - cy
+    a, b = x.T @ x, y.T @ y
+    poses = [_Pose(r, np.zeros(3), "global") for r in _axes(a, b, positive_only)]
+    if feature_weight:
+        # Drop constant channels before centering. Roundoff from subtracting
+        # their mean would otherwise be amplified by trace normalization.
+        varying = (np.ptp(f, axis=0) > 0) & (np.ptp(g, axis=0) > 0)
+        f, g = f[:, varying], g[:, varying]
+        if not np.any(varying):
+            feature_weight = 0
+    if feature_weight:
+        poses.extend(_Pose(r, np.zeros(3), "feature")
+                     for r in _feature_rotations(x, y, f, g, feature_weight, positive_only))
+    matcher = _Matcher(x, y, f, g, feature_weight, leafsize)
+    threshold = max_correspondence_distance or 3 * _spacing(y, matcher.spatial, leafsize)
+    best, margin = _rank(matcher, poses, threshold, min_inlier_fraction)
+    weak = (not best.passed or best.fraction < 0.8 or best.score > 0.25 or
+            (margin is not None and margin < 0.05))
+    attempt = mode == "local" or (mode == "auto" and weak)
+    if attempt:
+        radius = local_radius or default_radius(x, y)
+        if radius > 0:
+            rotations, translations = local_candidates(x, y, radius, leafsize)
+            if len(rotations):
+                poses.extend(_Pose(r, t, "local") for r, t in zip(rotations, translations))
+                threshold = max_correspondence_distance or radius / 5
+                best, margin = _rank(matcher, poses, threshold, min_inlier_fraction)
 
-    # Center point clouds
-    centroid_src = np.mean(src_points, axis=0)
-    centroid_dst = np.mean(dst_points, axis=0)
-    P_centered = src_points - centroid_src  # N x 3
-    Q_centered = dst_points - centroid_dst  # M x 3
+    transform = np.eye(4)
+    transform[:3, :3] = best.pose.rotation
+    transform[:3, 3] = cy + best.pose.translation - best.pose.rotation @ cx
+    if not return_info:
+        return transform
+    info = RegistrationInfo(best.passed, best.pose.method, best.fraction, best.score,
+                            margin, (_gaps(a), _gaps(b)), float(threshold), len(poses), attempt)
+    return transform, info
 
-    # ------------------------------------------------------------------
-    # Compute ellipsoid matrices and eigendecompose.
-    #
-    # When features are active, the spatial covariance is augmented by
-    # the spatial-feature cross-covariance term:
-    #
-    #   E_aug = P^T P  +  (feature_weight / N) * (P^T F) (P^T F)^T
-    #
-    # The cross-covariance P^T F  (shape 3×k) captures how much feature
-    # variation is attributable to each spatial direction.  Contracting it
-    # to a 3×3 matrix and adding it to the spatial covariance biases the
-    # principal axes toward spatially informative directions, breaking the
-    # eigenvalue degeneracy that plagues symmetric shapes.
-    #
-    # Dividing by N keeps the scale of the feature term comparable to the
-    # spatial term regardless of point count.  Note that centering F is
-    # redundant: P_centered^T @ mean(F) = 0 since P is already centered.
-    # ------------------------------------------------------------------
-    if use_features:
-        # ------------------------------------------------------------------
-        # Two different normalisations, for two different purposes:
-        #
-        # (a) COVARIANCE STEP — global scale only (max std across columns).
-        #     Preserves the natural contrast ratio between feature channels.
-        #     For example, if RGB face colours have R-contrast >> B-contrast,
-        #     the X-axis gets a larger eigenvalue boost than the Z-axis,
-        #     which is exactly what breaks the cube's geometric degeneracy.
-        #     Per-column normalisation would equalise all channels and make
-        #     E_xf @ E_xf^T isotropic — defeating the whole purpose.
-        #
-        # (b) KD-TREE STEP — per-column std normalisation.
-        #     Each feature dimension contributes equally to the augmented
-        #     KD-tree distance, regardless of its natural dynamic range.
-        # ------------------------------------------------------------------
-        feat_std_percol = dst_features.std(axis=0)
-        feat_std_percol[feat_std_percol < 1e-10] = 1.0   # constant columns
 
-        # (a) Single global scale: max std across all feature columns
-        feat_global_scale = feat_std_percol.max()
-
-        src_feat_cov = src_features / feat_global_scale   # (N, k)
-        dst_feat_cov = dst_features / feat_global_scale   # (M, k)
-
-        # Spatial-feature cross-covariance  (3 × k)
-        E_xf_src = P_centered.T @ src_feat_cov
-        E_xf_dst = Q_centered.T @ dst_feat_cov
-
-        # Scale so feature_weight=1.0 means "feature term has same trace
-        # (total variance) as the spatial term".  This makes the weight
-        # intuitive and independent of N and feature magnitude.
-        E_xx_src = P_centered.T @ P_centered
-        E_xx_dst = Q_centered.T @ Q_centered
-        E_ff_src = E_xf_src @ E_xf_src.T
-        E_ff_dst = E_xf_dst @ E_xf_dst.T
-
-        trace_ratio_src = np.trace(E_xx_src) / max(np.trace(E_ff_src), 1e-12)
-        trace_ratio_dst = np.trace(E_xx_dst) / max(np.trace(E_ff_dst), 1e-12)
-
-        Ep = E_xx_src + feature_weight * trace_ratio_src * E_ff_src
-        Eq = E_xx_dst + feature_weight * trace_ratio_dst * E_ff_dst
-
-        # (b) Per-column scaled features for KD-tree augmentation
-        src_feat_scaled = feature_weight * src_features / feat_std_percol
-        dst_feat_scaled = feature_weight * dst_features / feat_std_percol
-    else:
-        Ep = P_centered.T @ P_centered  # 3 x 3
-        Eq = Q_centered.T @ Q_centered  # 3 x 3
-
-    _, Up = np.linalg.eigh(Ep)
-    _, Uq = np.linalg.eigh(Eq)
-
-    # Initial transformation
-    U0 = Uq @ Up.T
-
-    # ------------------------------------------------------------------
-    # Determine correspondence distance threshold if not provided.
-    # Always computed in spatial-only space so the value stays in
-    # coordinate units regardless of whether features are active.
-    # ------------------------------------------------------------------
-    if max_correspondence_distance is None:
-        sample_size = min(1000, Q_centered.shape[0])
-        sample_idx = np.random.choice(Q_centered.shape[0], sample_size, replace=False)
-        temp_tree = cKDTree(Q_centered[sample_idx], leafsize=leafsize)
-        sample_distances, _ = temp_tree.query(Q_centered[sample_idx], k=2)
-        median_spacing = np.median(sample_distances[:, 1])
-        max_correspondence_distance = 3.0 * median_spacing
-
-    # ------------------------------------------------------------------
-    # Build KD-tree for correspondence recovery.
-    # When features are active the tree is built in the augmented space
-    # [x, y, z, w·f₁, …, w·fₖ] so that feature similarity guides which
-    # destination point is selected as nearest neighbour.
-    # ------------------------------------------------------------------
-    if use_features:
-        kdtree = cKDTree(
-            np.hstack([Q_centered, dst_feat_scaled]), leafsize=leafsize)
-    else:
-        kdtree = cKDTree(Q_centered, leafsize=leafsize)
-
-    # Search discrete isometries for best alignment
-    best_error = np.inf
-    best_transform = U0
-
-    # Choose sign combinations based on positive_only parameter
-    if positive_only:
-        base_det = np.linalg.det(Uq @ Up.T)
-        if base_det > 0:
-            sign_combinations = [[1,1,1], [-1,-1,1], [-1,1,-1], [1,-1,-1]]
-        else:
-            sign_combinations = [[-1,1,1], [1,-1,1], [1,1,-1], [-1,-1,-1]]
-    else:
-        sign_combinations = [[1,1,1], [-1,1,1], [1,-1,1], [1,1,-1],
-                             [-1,-1,1], [-1,1,-1], [1,-1,-1], [-1,-1,-1]]
-
-    for signs in sign_combinations:
-        D = np.diag(signs)
-        U = Uq @ D @ Up.T
-        P_transformed = P_centered @ U.T
-
-        # Find nearest neighbours.
-        # With features: query augmented tree, then recover spatial distances
-        # separately so inlier filtering and error remain in coordinate units.
-        # Without features: standard spatial query.
-        if use_features:
-            _, nn_indices = kdtree.query(
-                np.hstack([P_transformed, src_feat_scaled]))
-            distances = np.linalg.norm(
-                P_transformed - Q_centered[nn_indices], axis=1)
-        else:
-            distances, _ = kdtree.query(P_transformed)
-
-        # Filter correspondences by spatial distance threshold
-        valid_mask = distances <= max_correspondence_distance
-        inlier_count = np.count_nonzero(valid_mask)
-        if not inlier_count or inlier_count / len(distances) < min_inlier_fraction:
-            continue
-
-        # Truncated least squares keeps the cost continuous at the cutoff.
-        # Each unmatched point pays the same bounded penalty.
-        residuals = np.minimum(distances, max_correspondence_distance)
-        error = np.sum(residuals ** 2)
-        if error < best_error:
-            best_error = error
-            best_transform = U
-
-    # Pack into 4×4 homogeneous transform
-    T = np.eye(4, dtype=best_transform.dtype)
-    T[:3, :3] = best_transform
-    T[:3, 3] = centroid_dst - best_transform @ centroid_src
-    return T
+def ellipsoid_init_icp(src_points, dst_points):
+    """Compatibility entry point for users of einit 0.1.0."""
+    return register_ellipsoid(src_points, dst_points)

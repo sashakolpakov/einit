@@ -4,7 +4,6 @@
 ignore=CVS
 jobs=1
 persistent=yes
-suggestion-mode=yes
 unsafe-load-any-extension=no
 
 [MESSAGES CONTROL]

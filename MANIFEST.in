@@ -1,7 +1,6 @@
-include README.md
-include LICENSE
-include CITATION.cff
-include pyproject.toml
-recursive-exclude * __pycache__
-recursive-exclude * *.py[co]
-recursive-exclude * .DS_Store
+include README.md CHANGELOG.md LICENSE CITATION.cff pyproject.toml build_docs.py
+recursive-include einit_tests *.py
+recursive-include einit_examples *.py *.md *.ipynb *.html
+recursive-include einit_docs *.rst *.png conf.py
+prune einit_docs/_build
+global-exclude *.py[cod] .DS_Store

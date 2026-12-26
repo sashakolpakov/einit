@@ -1,14 +1,14 @@
 [build-system]
-requires = ["setuptools>=61", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "einit"
 version = "0.2.0"
-description = "Ellipsoid ICP initialization for OpenCV-compatible pipelines"
+description = "Global and local initialization for rigid 3D point cloud registration"
 readme = "README.md"
 requires-python = ">=3.6"
-license = {text = "MIT"}
+license = "MIT"
 authors = [
     {name = "Alexander Kolpakov", email = "akolpakov@uaustin.org"},
     {name = "Michael Werman", email = "werman@cs.huji.ac.il"},
@@ -22,7 +22,6 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.6",
@@ -31,6 +30,9 @@ classifiers = [
     "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering",
     "Topic :: Scientific/Engineering :: Image Processing",
     "Topic :: Software Development :: Libraries :: Python Modules",
@@ -45,21 +47,23 @@ dependencies = [
 opencv = ["opencv-python-headless>=3.4"]
 test = [
     "pytest>=6.0",
-    "open3d>=0.17",
+    "opencv-python-headless>=3.4",
+    "numpy>=1.17",
+    "scipy>=1.6",
     "matplotlib>=3.0",
-    "colorama>=0.4",
 ]
 docs = [
     "sphinx>=4.0",
     "sphinx_rtd_theme>=1.0",
 ]
 all = [
-    "open3d>=0.17",
+    "opencv-python-headless>=3.4",
+    "numpy>=1.17",
+    "scipy>=1.6",
     "pytest>=6.0",
     "matplotlib>=3.0",
     "sphinx>=4.0",
     "sphinx_rtd_theme>=1.0",
-    "colorama>=0.4",
 ]
 
 [project.urls]
@@ -70,7 +74,4 @@ Issues = "https://github.com/sashakolpakov/einit/issues"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["einit*"]
-
-[tool.setuptools.package-data]
-einit = ["py.typed"]
+include = ["einit"]

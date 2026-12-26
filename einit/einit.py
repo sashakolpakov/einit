@@ -142,6 +142,8 @@ def register_ellipsoid(src_points, dst_points,
     The algorithm is permutation-invariant: point ordering in the input arrays
     does not affect the result. It handles partial overlaps, noise, and outliers
     through KD-tree correspondence recovery and distance-based filtering.
+    Eligible transformations minimize the sum of squared spatial distances,
+    with each distance capped at max_correspondence_distance.
 
     Time complexity is O(N + M log M) where N and M are the number of points
     in the source and destination clouds respectively.
@@ -286,7 +288,6 @@ def register_ellipsoid(src_points, dst_points,
     # Search discrete isometries for best alignment
     best_error = np.inf
     best_transform = U0
-    best_inlier_count = 0
 
     # Choose sign combinations based on positive_only parameter
     if positive_only:
@@ -318,20 +319,17 @@ def register_ellipsoid(src_points, dst_points,
 
         # Filter correspondences by spatial distance threshold
         valid_mask = distances <= max_correspondence_distance
-        inlier_count = np.sum(valid_mask)
-        inlier_fraction = inlier_count / len(distances)
-
-        if inlier_fraction < min_inlier_fraction:
+        inlier_count = np.count_nonzero(valid_mask)
+        if not inlier_count or inlier_count / len(distances) < min_inlier_fraction:
             continue
 
-        if inlier_count > 0:
-            error = np.sum(distances[valid_mask] ** 2)
-            is_better = (inlier_count > best_inlier_count or
-                         (inlier_count == best_inlier_count and error < best_error))
-            if is_better:
-                best_error = error
-                best_transform = U
-                best_inlier_count = inlier_count
+        # Truncated least squares keeps the cost continuous at the cutoff.
+        # Each unmatched point pays the same bounded penalty.
+        residuals = np.minimum(distances, max_correspondence_distance)
+        error = np.sum(residuals ** 2)
+        if error < best_error:
+            best_error = error
+            best_transform = U
 
     # Pack into 4×4 homogeneous transform
     T = np.eye(4, dtype=best_transform.dtype)

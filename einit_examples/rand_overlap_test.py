@@ -83,7 +83,7 @@ def create_real_partial_overlap(src, overlap_fraction=0.8, noise_std=0.02, visua
     
     return src_partial, dst_partial, T_true, src_indices
 
-def test_and_visualize_real_overlap():
+def visualize_real_overlap():
     """Test EINIT on real partial overlap with detailed visualization"""
     print("REAL PARTIAL OVERLAP TEST WITH VISUALIZATION")
     print("=" * 60)
@@ -175,4 +175,4 @@ def test_and_visualize_real_overlap():
 
 if __name__ == "__main__":
     # Run the tests and visualizations
-    test_and_visualize_real_overlap()
+    visualize_real_overlap()

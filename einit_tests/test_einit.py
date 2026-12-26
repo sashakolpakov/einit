@@ -39,7 +39,7 @@ def random_reflection_transform():
 
 def download_stanford_bunny(n_points=50000):
     """Download the Stanford Bunny mesh, extract vertices, sample n_points."""
-    url = 'http://graphics.stanford.edu/pub/3Dscanrep/bunny.tar.gz'
+    url = 'https://graphics.stanford.edu/pub/3Dscanrep/bunny.tar.gz'
     with urllib.request.urlopen(url) as resp:
         data = resp.read()
     tf = tarfile.open(fileobj=io.BytesIO(data), mode='r:gz')
@@ -245,3 +245,15 @@ def test_bunny_cloud_statistical(noise_std=0.02, overlap_fraction=0.8, n_points=
     assert successes >= 70, f"Success rate {successes}% too low"
     assert np.mean(transform_errors) < 2.0, f"Mean transform error {np.mean(transform_errors):.4f} too high"
     assert np.mean(clean_rmses) < 0.2, f"Mean clean RMSE {np.mean(clean_rmses):.4f} too high"
+
+
+def test_subsampling_favors_close_matches_over_extra_inliers():
+    """A reflection has more inliers here, but aligns shared points poorly."""
+    rng = np.random.default_rng(16)
+    cloud = rng.normal(size=(150, 3)) * [4, 2, 1]
+    src = cloud[rng.choice(150, 120, replace=False)]
+    dst = cloud[rng.choice(150, 120, replace=False)]
+
+    transform = register_ellipsoid(src, dst, max_correspondence_distance=2.0)
+
+    np.testing.assert_allclose(transform[:3, :3], np.eye(3), atol=0.05)

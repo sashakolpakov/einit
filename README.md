@@ -125,8 +125,9 @@ The algorithm works by:
 1. **Centering** point clouds at their centroids
 2. **Computing** ellipsoids of inertia via eigendecomposition (optionally augmented with per-point features)
 3. **Searching** through 8 reflection combinations using KD-tree correspondence recovery
-4. **Filtering** correspondences by distance and inlier fraction
-5. **Returning** a 4×4 transformation matrix
+4. **Filtering** candidates by the minimum inlier fraction
+5. **Ranking** candidates by summed squared spatial distances, capping each distance at the correspondence threshold. This gives close matches more weight and limits the influence of missing points.
+6. **Returning** a 4×4 transformation matrix
 
 KD-tree correspondence recovery makes the algorithm robust to point cloud permutations, partial overlaps, and outliers without assuming that points at the same array indices correspond to each other.
 

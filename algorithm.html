@@ -1,0 +1,195 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="./">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>How the initializer works &mdash; einit 0.2.0 documentation</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="_static/jquery.js?v=5d32c60e"></script>
+      <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="_static/documentation_options.js?v=938c9ccc"></script>
+      <script src="_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
+    <script src="_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="Integration and evaluation" href="integration.html" />
+    <link rel="prev" title="Choosing a mode" href="examples.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="index.html" class="icon icon-home">
+            einit
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="api.html">API reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="examples.html">Choosing a mode</a></li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">How the initializer works</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#global-poses">Global poses</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#feature-poses">Feature poses</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#local-poses">Local poses</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#scoring-and-automatic-fallback">Scoring and automatic fallback</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="integration.html">Integration and evaluation</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="index.html">einit</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">How the initializer works</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="_sources/algorithm.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="how-the-initializer-works">
+<h1>How the initializer works<a class="headerlink" href="#how-the-initializer-works" title="Link to this heading"></a></h1>
+<section id="global-poses">
+<h2>Global poses<a class="headerlink" href="#global-poses" title="Link to this heading"></a></h2>
+<p>Subtract the means of both clouds to obtain matrices <span class="math notranslate nohighlight">\(X,Y\)</span> with
+points stored as rows. Let <span class="math notranslate nohighlight">\(U_X,U_Y\)</span> be eigenvector matrices of
+<span class="math notranslate nohighlight">\(X^T X,Y^T Y\)</span> in ascending eigenvalue order. For a diagonal
+matrix <span class="math notranslate nohighlight">\(D\)</span> of axis signs the corresponding candidate is</p>
+<div class="math notranslate nohighlight">
+\[R = U_Y D U_X^T,\qquad t = \bar y - R \bar x.\]</div>
+<p>There are eight sign choices. With <code class="docutils literal notranslate"><span class="pre">positive_only=True</span></code> the search keeps
+the four with determinant +1, accounting for the handedness of both
+eigenvector matrices. Repeated eigenvalues leave a whole subspace without
+a unique basis. Sign enumeration alone cannot resolve this ambiguity.</p>
+</section>
+<section id="feature-poses">
+<h2>Feature poses<a class="headerlink" href="#feature-poses" title="Link to this heading"></a></h2>
+<p>For clouds with invariant attributes, center the feature columns and compute
+<span class="math notranslate nohighlight">\(C_X = X^T F_X\)</span> and <span class="math notranslate nohighlight">\(C_Y = Y^T F_Y\)</span>. For the same observations
+under a rigid transform, <span class="math notranslate nohighlight">\(C_Y = R C_X\)</span>. The singular value decomposition</p>
+<div class="math notranslate nohighlight">
+\[C_Y C_X^T = U \Sigma V^T,\qquad
+R = U\,\mathrm{diag}(1,1,\det(UV^T))\,V^T\]</div>
+<p>gives a directed rotation candidate when the first two singular values
+are sufficiently large relative to the largest. If reflections are allowed,
+the opposite parity is also tested. One intensity channel alone cannot
+supply two independent directions.</p>
+<p>For additional axes let <span class="math notranslate nohighlight">\(A=X^T X\)</span> and <span class="math notranslate nohighlight">\(B=C_X C_X^T\)</span>. The augmented
+source matrix for feature weight <span class="math notranslate nohighlight">\(w\)</span> is</p>
+<div class="math notranslate nohighlight">
+\[A + w\,\frac{\mathrm{tr}(A)}{\mathrm{tr}(B)}B.\]</div>
+<p>The target uses the same rule. A zero feature trace leaves the matrix
+unchanged. All original geometric hypotheses remain available.</p>
+<p>The correspondence search scales each varying target feature channel to
+unit standard deviation, then multiplies by the weight and median target
+radius. The same transformation applies to the source features. This
+keeps the spatial and feature distances comparable after a change of
+spatial units. Neighbors are selected in this augmented space, while
+eligibility uses only their spatial residuals.</p>
+</section>
+<section id="local-poses">
+<h2>Local poses<a class="headerlink" href="#local-poses" title="Link to this heading"></a></h2>
+<p>Different views often have different centroids. The local path estimates
+translation using patch midpoints. It selects up to 150 spatially dispersed
+anchors in each cloud, estimates the least-variance direction of each
+neighborhood relative to its anchor, and discards unstable patches.</p>
+<p>For two anchors separated by distance <span class="math notranslate nohighlight">\(d\)</span>, let <span class="math notranslate nohighlight">\(e\)</span> be their
+unit baseline and <span class="math notranslate nohighlight">\(n,m\)</span> their unoriented normals. Define
+<span class="math notranslate nohighlight">\(p=n^T e,\ q=m^T e,\ z=n^T m\)</span>. With patch radius <span class="math notranslate nohighlight">\(r\)</span> the key is</p>
+<div class="math notranslate nohighlight">
+\[(d/r,\ \min(|p|,|q|),\ \max(|p|,|q|),\ |z|,\ pqz).\]</div>
+<p>This key is unchanged by reversing either normal or exchanging the two
+anchors. The baseline and a normal define a local frame. Matching keys
+gives up to 900 pairs of frames, with two possible proper rotations per
+match. A coarse screen on at most 96 probes keeps up to 20 candidates.
+They compete against the global proposals. If no usable frames exist,
+the global result stands.</p>
+<p>The approach is related to
+<a class="reference external" href="https://campar.in.tum.de/pub/drost2010CVPR/drost2010CVPR.pdf">point pair features</a>
+and <a class="reference external" href="https://doi.org/10.1371/journal.pone.0187943">local reference frames</a>.</p>
+</section>
+<section id="scoring-and-automatic-fallback">
+<h2>Scoring and automatic fallback<a class="headerlink" href="#scoring-and-automatic-fallback" title="Link to this heading"></a></h2>
+<p>For spatial nearest-neighbor residuals <span class="math notranslate nohighlight">\(d_i\)</span> and cutoff <span class="math notranslate nohighlight">\(\tau\)</span>,
+the normalized cost is</p>
+<div class="math notranslate nohighlight">
+\[L = \frac{1}{N}\sum_i \min\left((d_i/\tau)^2, 1\right).\]</div>
+<p>A qualifying pose takes priority over one that fails the minimum inlier
+requirement. Within each group the lowest cost wins. Feature disagreement
+breaks spatial ties. Sampling order never acts as a point correspondence.</p>
+<p>The default global cutoff is three times the median nearest-neighbor
+spacing between distinct target points. When local hypotheses exist,
+all candidates are compared at one fifth of the patch radius. An explicit
+<code class="docutils literal notranslate"><span class="pre">max_correspondence_distance</span></code> overrides both defaults.</p>
+<p>Automatic mode requests local proposals if the best global fit fails the
+gate, covers less than 80% of the source, costs more than 0.25, or has a
+score margin below 0.05. These are heuristics. They can miss an incorrect
+but apparently strong global pose. Try <code class="docutils literal notranslate"><span class="pre">local</span></code> explicitly for severe crops.</p>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="examples.html" class="btn btn-neutral float-left" title="Choosing a mode" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="integration.html" class="btn btn-neutral float-right" title="Integration and evaluation" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2024–2026, Alexander Kolpakov, Michael Werman, Judah Levin.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

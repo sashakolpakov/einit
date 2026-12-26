@@ -1,0 +1,238 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="./">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>API reference &mdash; einit 0.2.0 documentation</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="_static/jquery.js?v=5d32c60e"></script>
+      <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="_static/documentation_options.js?v=938c9ccc"></script>
+      <script src="_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="Choosing a mode" href="examples.html" />
+    <link rel="prev" title="einit" href="index.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="index.html" class="icon icon-home">
+            einit
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul class="current">
+<li class="toctree-l1 current"><a class="current reference internal" href="#">API reference</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#einit.register_ellipsoid"><code class="docutils literal notranslate"><span class="pre">register_ellipsoid()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#reading-the-diagnostics">Reading the diagnostics</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#einit.RegistrationInfo"><code class="docutils literal notranslate"><span class="pre">RegistrationInfo</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#other-public-functions">Other public functions</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#einit.barycentered"><code class="docutils literal notranslate"><span class="pre">barycentered()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#einit.ellipsoid_init_icp"><code class="docutils literal notranslate"><span class="pre">ellipsoid_init_icp()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="examples.html">Choosing a mode</a></li>
+<li class="toctree-l1"><a class="reference internal" href="algorithm.html">How the initializer works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="integration.html">Integration and evaluation</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="index.html">einit</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">API reference</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="_sources/api.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="api-reference">
+<h1>API reference<a class="headerlink" href="#api-reference" title="Link to this heading"></a></h1>
+<dl class="py function">
+<dt class="sig sig-object py" id="einit.register_ellipsoid">
+<span class="sig-prename descclassname"><span class="pre">einit.</span></span><span class="sig-name descname"><span class="pre">register_ellipsoid</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">src_points</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dst_points</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">src_features</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dst_features</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">feature_weight</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_correspondence_distance</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">min_inlier_fraction</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.5</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">leafsize</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">16</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">positive_only</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">mode</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'global'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">local_radius</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">return_info</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/einit/einit.html#register_ellipsoid"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#einit.register_ellipsoid" title="Link to this definition"></a></dt>
+<dd><p>Estimate an initial source-to-destination pose for rigid registration.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>src_points</strong> (<em>array_like</em>) – Finite arrays of shape (N, 3) and (M, 3), each with at least three
+points and nonzero extent. Order and size may differ.</p></li>
+<li><p><strong>dst_points</strong> (<em>array_like</em>) – Finite arrays of shape (N, 3) and (M, 3), each with at least three
+points and nonzero extent. Order and size may differ.</p></li>
+<li><p><strong>src_features</strong> (<em>array_like</em><em>, </em><em>optional</em>) – Invariant channels such as RGB or intensity with one row per point.
+A single channel may be supplied as a vector.</p></li>
+<li><p><strong>dst_features</strong> (<em>array_like</em><em>, </em><em>optional</em>) – Invariant channels such as RGB or intensity with one row per point.
+A single channel may be supplied as a vector.</p></li>
+<li><p><strong>feature_weight</strong> (<em>float</em><em>, </em><em>default 0</em>) – Nonnegative weight for feature moments and matching. Zero ignores features.</p></li>
+<li><p><strong>max_correspondence_distance</strong> (<em>float</em><em>, </em><em>optional</em>) – Positive spatial cutoff. Defaults to three times the median spacing
+between distinct target points. When local proposals are available,
+the default for comparing all poses is one fifth of the patch radius.</p></li>
+<li><p><strong>min_inlier_fraction</strong> (<em>float</em><em>, </em><em>default 0.5</em>) – Minimum fraction of source points within the cutoff, in [0, 1].
+A pose needs at least one inlier. If none qualify the best available
+pose is returned with info.success false.</p></li>
+<li><p><strong>leafsize</strong> (<em>int</em><em>, </em><em>default 16</em>) – Positive KD-tree leaf size.</p></li>
+<li><p><strong>positive_only</strong> (<em>bool</em><em>, </em><em>default False</em>) – Restrict all poses to proper rotations. Recommended for physical scans.
+Otherwise global hypotheses may include reflections.</p></li>
+<li><p><strong>mode</strong> (<em>{'global'</em><em>, </em><em>'local'</em><em>, </em><em>'auto'}</em><em>, </em><em>default 'global'</em>) – Global uses principal axes and optional feature moments. Local adds
+paired surface patches. Auto adds them only for a weak global fit.</p></li>
+<li><p><strong>local_radius</strong> (<em>float</em><em>, </em><em>optional</em>) – Patch radius in coordinate units. Defaults to half the smaller median
+distance to the respective cloud centroid.</p></li>
+<li><p><strong>return_info</strong> (<em>bool</em><em>, </em><em>default False</em>) – Also return diagnostics including eligibility and the winning method.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p><strong>T</strong> (<em>numpy.ndarray</em>) – Homogeneous 4 by 4 matrix. Apply with <code class="docutils literal notranslate"><span class="pre">src</span> <span class="pre">&#64;</span> <span class="pre">T[:3,</span> <span class="pre">:3].T</span> <span class="pre">+</span> <span class="pre">T[:3,</span> <span class="pre">3]</span></code>.</p></li>
+<li><p><strong>info</strong> (<em>RegistrationInfo</em>) – Returned as <code class="docutils literal notranslate"><span class="pre">(T,</span> <span class="pre">info)</span></code> only when <code class="docutils literal notranslate"><span class="pre">return_info=True</span></code>. Passing the
+inlier threshold does not guarantee a unique or correct pose.</p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>ValueError</strong> – For invalid data, inconsistent feature dimensions or invalid options.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<section id="reading-the-diagnostics">
+<h2>Reading the diagnostics<a class="headerlink" href="#reading-the-diagnostics" title="Link to this heading"></a></h2>
+<dl class="py class">
+<dt class="sig sig-object py" id="einit.RegistrationInfo">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">einit.</span></span><span class="sig-name descname"><span class="pre">RegistrationInfo</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">success</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">method</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">inlier_fraction</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">score</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">score_margin</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">eigenvalue_gaps</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">ndarray</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">ndarray</span><span class="p"><span class="pre">]</span></span></span></em>, <em class="sig-param"><span class="n"><span class="pre">threshold</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">candidates</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">local_attempted</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/einit/einit.html#RegistrationInfo"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#einit.RegistrationInfo" title="Link to this definition"></a></dt>
+<dd><p>Diagnostics for the selected pose. See the API guide for interpretation.</p>
+</dd></dl>
+
+<p>With <code class="docutils literal notranslate"><span class="pre">return_info=True</span></code> the second return value is a named tuple.</p>
+<table class="docutils align-default">
+<colgroup>
+<col style="width: 25.0%" />
+<col style="width: 75.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Interpretation</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">success</span></code></p></td>
+<td><p>At least one point matched and the selected pose passed the inlier requirement. An incorrect pose can pass this test.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">method</span></code></p></td>
+<td><p>Source of the selected proposal. One of <code class="docutils literal notranslate"><span class="pre">global</span></code>, <code class="docutils literal notranslate"><span class="pre">feature</span></code> or <code class="docutils literal notranslate"><span class="pre">local</span></code>. A global candidate may win even when local search was requested.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">inlier_fraction</span></code></p></td>
+<td><p>Fraction of source points with spatial residual at or below the cutoff.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">score</span></code></p></td>
+<td><p>Mean capped squared residual divided by the squared cutoff. Lower is better. Values range from zero to one.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">score_margin</span></code></p></td>
+<td><p>Cost of the next distinct pose with the same eligibility minus the winning cost. <code class="docutils literal notranslate"><span class="pre">None</span></code> if there is no such competitor. A small gap can indicate ambiguity or similar proposals.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">eigenvalue_gaps</span></code></p></td>
+<td><p>Two arrays for source and target. Each contains the two adjacent gaps of the sorted spatial eigenvalues, divided by the largest eigenvalue. Small gaps indicate potentially unstable axes.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">threshold</span></code></p></td>
+<td><p>Final spatial cutoff in the input coordinate units.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">candidates</span></code></p></td>
+<td><p>Count of proposals ranked in the final comparison, including any duplicates.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">local_attempted</span></code></p></td>
+<td><p>Whether the algorithm attempted to add local poses. A sparse surface may produce none.</p></td>
+</tr>
+</tbody>
+</table>
+<p>The result is an initialization estimate. Use independent checks on final alignment
+when the object has repeated features, the overlap is small or the score is poor.
+A failed gate still returns a pose. Set <code class="docutils literal notranslate"><span class="pre">return_info=True</span></code> if your application
+must reject these cases.</p>
+</section>
+<section id="other-public-functions">
+<h2>Other public functions<a class="headerlink" href="#other-public-functions" title="Link to this heading"></a></h2>
+<dl class="py function">
+<dt class="sig sig-object py" id="einit.barycentered">
+<span class="sig-prename descclassname"><span class="pre">einit.</span></span><span class="sig-name descname"><span class="pre">barycentered</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">points</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/einit/einit.html#barycentered"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#einit.barycentered" title="Link to this definition"></a></dt>
+<dd><p>Translate a point cloud to zero mean.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="einit.ellipsoid_init_icp">
+<span class="sig-prename descclassname"><span class="pre">einit.</span></span><span class="sig-name descname"><span class="pre">ellipsoid_init_icp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">src_points</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dst_points</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/einit/einit.html#ellipsoid_init_icp"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#einit.ellipsoid_init_icp" title="Link to this definition"></a></dt>
+<dd><p>Compatibility entry point for users of einit 0.1.0.</p>
+</dd></dl>
+
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="index.html" class="btn btn-neutral float-left" title="einit" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="examples.html" class="btn btn-neutral float-right" title="Choosing a mode" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2024–2026, Alexander Kolpakov, Michael Werman, Judah Levin.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

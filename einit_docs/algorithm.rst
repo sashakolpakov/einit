@@ -1,267 +1,104 @@
-Algorithm Details
-=================
+How the initializer works
+=========================
 
-The ellipsoid initialization algorithm computes initial transformations between 3D point clouds by aligning their principal axes. This section describes the mathematical foundation and implementation.
+Global poses
+------------
 
-Overview
---------
-
-The algorithm assumes that aligning 3D objects requires aligning their ellipsoids of inertia. The principal axes of these ellipsoids provide a coordinate system for computing the transformation. The covariance matrices describe the distribution of points along coordinate axes rather than point-to-point relationships.
-
-For point clouds with shape (N, 3), the covariance matrix has shape (3, 3), describing the distribution of mass along coordinate axes rather than the (N, N) Gram matrix that would describe point-to-point relationships.
-
-The implementation uses KD-tree nearest neighbor search to find point correspondences during transformation evaluation. This handles point clouds with different orderings, partial overlaps, and missing correspondences without assuming that points at the same array indices correspond to each other. 
-
-Step-by-Step Breakdown
-----------------------
-
-1. Input Validation and Preprocessing
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The algorithm begins by validating that both input point clouds are (N, 3) arrays representing 3D coordinates:
-
-.. code-block:: python
-
-   if src_points.ndim != 2 or src_points.shape[1] != 3:
-       raise ValueError("src_points must be (N,3) array")
-   if dst_points.ndim != 2 or dst_points.shape[1] != 3:
-       raise ValueError("dst_points must be (N,3) array")
-
-This ensures that the inputs are properly formatted 3D point clouds with the same number of points.
-
-2. Centroid Computation and Centering
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Both point clouds are centered at their respective centroids:
+Subtract the means of both clouds to obtain matrices :math:`X,Y` with
+points stored as rows. Let :math:`U_X,U_Y` be eigenvector matrices of
+:math:`X^T X,Y^T Y` in ascending eigenvalue order. For a diagonal
+matrix :math:`D` of axis signs the corresponding candidate is
 
 .. math::
-   \bar{p} = \frac{1}{n}\sum_{i=1}^n p_i, \quad \bar{q} = \frac{1}{m}\sum_{j=1}^m q_j
+
+   R = U_Y D U_X^T,\qquad t = \bar y - R \bar x.
+
+There are eight sign choices. With ``positive_only=True`` the search keeps
+the four with determinant +1, accounting for the handedness of both
+eigenvector matrices. Repeated eigenvalues leave a whole subspace without
+a unique basis. Sign enumeration alone cannot resolve this ambiguity.
+
+Feature poses
+-------------
+
+For clouds with invariant attributes, center the feature columns and compute
+:math:`C_X = X^T F_X` and :math:`C_Y = Y^T F_Y`. For the same observations
+under a rigid transform, :math:`C_Y = R C_X`. The singular value decomposition
 
 .. math::
-   P_c = P - \bar{p}, \quad Q_c = Q - \bar{q}
 
-This step removes the translational component of the transformation, allowing us to focus on the rotational alignment.
+   C_Y C_X^T = U \Sigma V^T,\qquad
+   R = U\,\mathrm{diag}(1,1,\det(UV^T))\,V^T
 
-.. code-block:: python
+gives a directed rotation candidate when the first two singular values
+are sufficiently large relative to the largest. If reflections are allowed,
+the opposite parity is also tested. One intensity channel alone cannot
+supply two independent directions.
 
-   def _centroid_and_center(pts: np.ndarray):
-       c = np.mean(pts, axis=0)
-       return pts - c, c
-
-   src_c, cs = _centroid_and_center(src_points)
-   dst_c, ct = _centroid_and_center(dst_points)
-
-3. Ellipsoid of Inertia Computation
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The algorithm computes covariance matrices for both centered point clouds:
+For additional axes let :math:`A=X^T X` and :math:`B=C_X C_X^T`. The augmented
+source matrix for feature weight :math:`w` is
 
 .. math::
-   E_P = P_c^T P_c, \quad E_Q = Q_c^T Q_c
 
-In the implementation, we write:
+   A + w\,\frac{\mathrm{tr}(A)}{\mathrm{tr}(B)}B.
 
-.. code-block:: python
+The target uses the same rule. A zero feature trace leaves the matrix
+unchanged. All original geometric hypotheses remain available.
 
-   Ep = P_centered.T @ P_centered  # 3×3 covariance matrix for source
-   Eq = Q_centered.T @ Q_centered  # 3×3 covariance matrix for destination
+The correspondence search scales each varying target feature channel to
+unit standard deviation, then multiplies by the weight and median target
+radius. The same transformation applies to the source features. This
+keeps the spatial and feature distances comparable after a change of
+spatial units. Neighbors are selected in this augmented space, while
+eligibility uses only their spatial residuals.
 
-When per-point features are provided, the covariance is augmented before
-eigendecomposition (see `Feature Augmentation`_ below).
+Local poses
+-----------
 
-4. Eigendecomposition
-~~~~~~~~~~~~~~~~~~~~~
+Different views often have different centroids. The local path estimates
+translation using patch midpoints. It selects up to 150 spatially dispersed
+anchors in each cloud, estimates the least-variance direction of each
+neighborhood relative to its anchor, and discards unstable patches.
 
-Each covariance matrix is decomposed into its eigenvalues and eigenvectors:
-
-.. math::
-   E_P = U_P \Lambda_P U_P^T, \quad E_Q = U_Q \Lambda_Q U_Q^T
-
-where :math:`U_P, U_Q` are orthogonal matrices containing the eigenvectors (principal axes), and :math:`\Lambda_P, \Lambda_Q` are diagonal matrices of eigenvalues.
-
-.. code-block:: python
-
-   eigp, Up = np.linalg.eigh(Ep)  # eigenvalues and eigenvectors for source
-   eigq, Uq = np.linalg.eigh(Eq)  # eigenvalues and eigenvectors for destination
-
-The ``numpy.linalg.eigh`` function is used because the covariance matrices are symmetric and positive semi-definite.
-
-4b. Feature Augmentation
-~~~~~~~~~~~~~~~~~~~~~~~~
-
-When ``src_features``, ``dst_features``, and ``feature_weight > 0`` are supplied,
-the spatial covariance is augmented before eigendecomposition:
+For two anchors separated by distance :math:`d`, let :math:`e` be their
+unit baseline and :math:`n,m` their unoriented normals. Define
+:math:`p=n^T e,\ q=m^T e,\ z=n^T m`. With patch radius :math:`r` the key is
 
 .. math::
-   E_P^{\text{aug}} = P_c^T P_c \;+\; \beta \cdot \frac{\text{tr}(E_P)}{\text{tr}(E_{ff})} \cdot E_{xf} E_{xf}^T
 
-where :math:`E_{xf} = P_c^T F_{\text{scaled}}` is the spatial-feature
-cross-covariance (shape 3×k), and :math:`\beta` is ``feature_weight``.
+   (d/r,\ \min(|p|,|q|),\ \max(|p|,|q|),\ |z|,\ pqz).
 
-The trace-ratio factor keeps the scale of the feature term commensurate with the
-spatial term regardless of the number of points or the dynamic range of the features,
-so ``feature_weight=1.0`` means "feature term has the same total variance as the
-spatial term".
+This key is unchanged by reversing either normal or exchanging the two
+anchors. The baseline and a normal define a local frame. Matching keys
+gives up to 900 pairs of frames, with two possible proper rotations per
+match. A coarse screen on at most 96 probes keeps up to 20 candidates.
+They compete against the global proposals. If no usable frames exist,
+the global result stands.
 
-Two separate normalisations are used for the two algorithmic steps:
+The approach is related to
+`point pair features <https://campar.in.tum.de/pub/drost2010CVPR/drost2010CVPR.pdf>`_
+and `local reference frames <https://doi.org/10.1371/journal.pone.0187943>`_.
 
-* **Covariance step** — global scale (max std across all feature columns). This
-  preserves inter-channel contrast ratios, which is what creates distinct
-  eigenvalues for asymmetrically coloured objects like a cube with differently
-  coloured faces.
+Scoring and automatic fallback
+------------------------------
 
-* **KD-tree step** — per-column std normalisation, so each feature channel
-  contributes equally to the augmented distance regardless of dynamic range.
-
-Features are estimated from ``dst_features`` (the reference cloud).
-
-The augmented KD-tree is built in the space ``[x, y, z, w·f₁, …, w·fₖ]``; inlier
-filtering and error scoring remain in spatial (coordinate) units only.
-
-5. Reflection Search and Correspondence Recovery
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The algorithm tests all :math:`2^3 = 8` possible axis orientations since eigendecomposition can produce eigenvectors pointing in either direction along each axis.
-
-For each combination of signs :math:`s_1, s_2, s_3 \in \{-1, +1\}`, we construct a diagonal reflection matrix:
+For spatial nearest-neighbor residuals :math:`d_i` and cutoff :math:`\tau`,
+the normalized cost is
 
 .. math::
-   D = \begin{pmatrix}
-   s_1 & 0 & 0 \\
-   0 & s_2 & 0 \\
-   0 & 0 & s_3
-   \end{pmatrix}
 
-And compute the corresponding rotation matrix:
+   L = \frac{1}{N}\sum_i \min\left((d_i/\tau)^2, 1\right).
 
-.. math::
-   R = U_Q D U_P^T
+A qualifying pose takes priority over one that fails the minimum inlier
+requirement. Within each group the lowest cost wins. Feature disagreement
+breaks spatial ties. Sampling order never acts as a point correspondence.
 
-The implementation uses a KD-tree to find nearest neighbor correspondences for each candidate transformation:
+The default global cutoff is three times the median nearest-neighbor
+spacing between distinct target points. When local hypotheses exist,
+all candidates are compared at one fifth of the patch radius. An explicit
+``max_correspondence_distance`` overrides both defaults.
 
-.. code-block:: python
-
-   # Build KD-tree for target points
-   kdtree = cKDTree(Q_centered, leafsize=leafsize)
-   
-   best_error = np.inf
-   best_transform = U0
-   
-   for signs in [[1,1,1], [-1,1,1], [1,-1,1], [1,1,-1],
-                 [-1,-1,1], [-1,1,-1], [1,-1,-1], [-1,-1,-1]]:
-       D = np.diag(signs)
-       U = Uq @ D @ Up.T
-       P_transformed = P_centered @ U.T
-       
-       # Find nearest neighbors to establish correspondence
-       distances, indices = kdtree.query(P_transformed)
-       
-       # Filter correspondences by distance threshold
-       valid_mask = distances <= max_correspondence_distance
-       if np.sum(valid_mask) / len(distances) < min_inlier_fraction:
-           continue
-           
-       # Compute error using valid correspondences only
-       error = np.sum(distances[valid_mask]**2)
-
-6. Error Computation and Selection
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-For each candidate transformation, the algorithm computes the sum of squared distances between transformed source points and their nearest neighbors in the target cloud:
-
-.. math::
-   \text{error} = \sum_{i \in \text{valid}} d_i^2
-
-where :math:`d_i` is the distance from transformed source point :math:`i` to its nearest neighbor in the target cloud, and the sum includes only correspondences within the distance threshold.
-
-The transformation with the minimum error and sufficient inlier count is selected as the optimal initialization.
-
-7. Parameter Configuration
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The algorithm accepts several parameters for robustness control:
-
-**src_features / dst_features**: Optional per-point feature arrays (shape N×k and M×k respectively). 1-D arrays are accepted and treated as (N, 1). Both must be provided together. Typical features: RGB colour, LiDAR intensity, surface normals.
-
-**feature_weight**: Controls how strongly features influence the alignment (default 0.0 = geometry only). Typical useful range: 0.1–1.0. Setting this to 0.0 gives identical results to passing no features.
-
-**max_correspondence_distance**: Maximum distance for valid point correspondences. If not specified, the algorithm estimates this as 3 times the median nearest-neighbor distance within the target cloud. Always interpreted in spatial (coordinate) units even when features are active.
-
-**min_inlier_fraction**: Minimum fraction of points that must have valid correspondences (default 0.5). Transformations with insufficient inliers are rejected.
-
-**leafsize**: KD-tree leaf size parameter affecting search performance (default 16). Smaller values may improve accuracy for small point clouds at the cost of build time.
-
-**positive_only**: When True, restricts the search to only proper rotations (determinant +1) by selecting sign combinations that preserve chirality (default False).
-
-8. Homogeneous Transformation Matrix
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Finally, the optimal rotation and translation are packed into a 4×4 homogeneous transformation matrix:
-
-.. math::
-   T = \begin{pmatrix}
-   R & t \\
-   0^T & 1
-   \end{pmatrix}
-
-.. code-block:: python
-
-   T = np.eye(4, dtype=best_R.dtype)
-   T[:3, :3] = best_R
-   T[:3, 3] = best_t
-   return T
-
-Mathematical Properties
------------------------
-
-Optimality
-~~~~~~~~~~
-
-The algorithm finds the globally optimal solution within the constraint of axis-aligned rotations. While this may not be the globally optimal rigid transformation, it provides a good initialization that captures the primary geometric structure of the point clouds.
-
-Complexity Analysis
-~~~~~~~~~~~~~~~~~~~
-
-- **Time Complexity**: O(n) where n is the number of points
-  - Centroid computation: O(n)
-  - Covariance matrices: O(n)
-  - Eigendecomposition: O(1) (3×3 matrices)
-  - Reflection search: O(1) (8 iterations)
-  - Error computation: O(n) per iteration
-
-- **Space Complexity**: O(1) additional memory beyond input storage
-
-Robustness Properties
-~~~~~~~~~~~~~~~~~~~~~
-
-The algorithm handles several challenging scenarios:
-
-1. **Scale Invariance**: Uniform scaling of input point clouds does not affect the result
-2. **Noise Tolerance**: RMSE grows approximately linearly with noise level, maintaining robust performance even with significant noise (validated via correlation analysis r > 0.7)
-3. **Partial Overlap**: Works with point clouds that have different numbers of points, occlusions, and missing correspondences
-4. **Permutation Invariance**: Point ordering in the input arrays does not affect the result
-5. **Outlier Rejection**: Distance thresholding filters out poor correspondences
-6. **Performance Scaling**: Time complexity verified to be sub-quadratic (O(n^α) where α < 2.0) via log-log regression analysis 
-
-
-Applications and Use Cases
---------------------------
-
-The ellipsoid initialization algorithm is particularly well-suited for:
-
-1. **ICP Preprocessing**: Providing good initial guesses for ICP algorithms
-2. **Multi-Modal Registration**: Aligning point clouds from different sensors
-3. **Shape Analysis**: Initial alignment for shape comparison and analysis
-4. **Real-Time Applications**: Fast initialization for time-critical applications
-
-Implementation Notes
---------------------
-
-**Numerical Stability**
-The implementation uses ``numpy.linalg.eigh`` for eigendecomposition, which is numerically stable for symmetric matrices. The algorithm avoids matrix inversions and uses well-conditioned operations throughout.
-
-**Memory Efficiency**
-The algorithm operates primarily on small 3×3 matrices regardless of the input size, making it memory-efficient even for large point clouds.
-
-**Floating Point Precision**
-The algorithm preserves the input data type (float32 or float64) throughout the computation, maintaining appropriate numerical precision for the application.
+Automatic mode requests local proposals if the best global fit fails the
+gate, covers less than 80% of the source, costs more than 0.25, or has a
+score margin below 0.05. These are heuristics. They can miss an incorrect
+but apparently strong global pose. Try ``local`` explicitly for severe crops.

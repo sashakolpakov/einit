@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>einit · Registration comparison</title>
+<style>
+* { box-sizing: border-box }
+body { background: #0a1422; color: #eff4fa; font: 16px/1.55 system-ui; margin: auto; max-width: 1260px; padding: 4vw }
+h1 { font-size: clamp(1.8rem, 4vw, 3.1rem); letter-spacing: -.05em; margin: .2em 0 }
+p { color: #b0c0d5; margin: .5em 0 1.4em }
+header { font: 600 .79rem monospace; letter-spacing: .12em; color: #72e0df }
+section, nav { display: flex; gap: 14px; flex-wrap: wrap; align-items: center }
+article { background: #101f31; border: 1px solid #23364a; border-radius: 14px; flex: 1 1 230px; padding: 17px 15px }
+button, select { background: #14263b; border-radius: 8px; border: 1px solid #38536b; color: #fff; padding: 8px 12px; font: inherit; cursor: pointer }
+button[aria-pressed=true] { background: #a4e8e1; color: #092334 }
+canvas { width: 100%; aspect-ratio: 1; display: block; cursor: grab; touch-action: none }
+output { font-variant-numeric: tabular-nums; font-size: 15px; color: #cedaea }
+a { color: #9bcbff }
+small { display: block; color: #afc2d4; margin: 16px 0 }
+nav { margin: 16px 0 }
+i { font-style: normal; color: #68e5ef }
+em { font-style: normal; color: #ffb276 }
+</style>
+<header>EINIT &nbsp; / &nbsp; REGISTRATION EXPERIMENTS</header>
+<h1>How much does the starting pose matter?</h1>
+<p>Each panel shows the same two partial scans. Drag any view to rotate all three together.</p>
+<nav>
+  <select id="pair" aria-label="Scan pair"></select>
+  <button id="initial">Initial pose</button>
+  <button id="refine">After 25 ICP steps</button>
+  <button id="reset">Reset view</button>
+</nav>
+<small><i>● Transformed source</i> &nbsp; <em>● Target</em> &nbsp; · &nbsp; White indicates projected overlap. Rotate to check depth.</small>
+<section>
+  <article><b>Global mode</b><canvas></canvas><output></output></article>
+  <article><b id="mode"></b><canvas></canvas><output></output></article>
+  <article><b>Stanford reference</b><canvas></canvas><output></output></article>
+</section>
+<small>Errors compare orientation and the mapped source centroid to the reference pose.
+  The inlier test applies to the starting pose. The reference panel stays fixed.</small>
+<p id="summary"></p>
+<a href="https://graphics.stanford.edu/data/3Dscanrep/">Stanford 3D Scanning Repository</a>
+<script>
+const data = EXAMPLE_DATA;
+const byId = id => document.getElementById(id);
+const pair = byId("pair");
+for (const example of data.cases) pair.add(new Option(example.name));
+byId("mode").textContent = data.mode === "local" ? "Local mode" : "Auto mode";
+
+let angle = -.4, tilt = .15, step = 1;
+function draw() {
+  const example = data.cases[pair.selectedIndex];
+  byId("initial").setAttribute("aria-pressed", String(!step));
+  byId("refine").setAttribute("aria-pressed", String(!!step));
+  byId("summary").textContent = data.points + " points per scan · Seed " + data.seed +
+    " · Estimated overlap " + (100 * example.overlap).toFixed(1) + "%";
+  const c = Math.cos(angle), s = Math.sin(angle), u = Math.cos(tilt), v = Math.sin(tilt);
+  document.querySelectorAll("article").forEach((panel, i) => {
+    const canvas = panel.querySelector("canvas");
+    const ctx = canvas.getContext("2d");
+    const pose = example.poses[i][i === 2 ? 0 : step];
+    const n = Math.round(canvas.clientWidth * window.devicePixelRatio);
+    canvas.width = canvas.height = n;
+    ctx.scale(n / 360, n / 360);
+    ctx.globalCompositeOperation = "lighter";
+    for (const [points, color] of [[example.target, "rgba(255,155,66,.67)"], [pose.points, "rgba(56,216,245,.67)"]]) {
+      ctx.fillStyle = color;
+      for (const [x, y, z] of points) {
+        const h = x*c + z*s, w = y*u - (z*c - x*s)*v;
+        ctx.fillRect(179 + 1.4*h, 179 - 1.4*w, 2, 2);
+      }
+    }
+    const result = pose.deg.toFixed(1) + "° · " + pose.mm.toFixed(1) + " mm";
+    const gate = pose.passed ? "passed" : "failed";
+    panel.querySelector("output").textContent = i === 2 ? result :
+      result + " · " + pose.method + " · gate " + gate;
+  });
+}
+
+for (const canvas of document.querySelectorAll("canvas")) {
+  let x, y;
+  canvas.onpointerdown = event => {
+    canvas.setPointerCapture(event.pointerId);
+    x = event.clientX;
+    y = event.clientY;
+  };
+  canvas.onpointermove = event => {
+    if (!canvas.hasPointerCapture(event.pointerId)) return;
+    angle += (event.clientX - x) * .012;
+    tilt += (event.clientY - y) * .012;
+    x = event.clientX;
+    y = event.clientY;
+    draw();
+  };
+}
+byId("initial").onclick = () => { step = 0; draw(); };
+byId("refine").onclick = () => { step = 1; draw(); };
+byId("reset").onclick = () => { angle = -.4; tilt = .15; draw(); };
+pair.onchange = window.onresize = draw;
+draw();
+</script>
+</html>

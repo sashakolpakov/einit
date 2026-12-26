@@ -1,5 +1,17 @@
 cff-version: 1.2.0
 message: "If you use this work, please cite the paper below."
+type: software
+title: einit
+version: 0.2.0
+repository-code: "https://github.com/sashakolpakov/einit"
+license: MIT
+authors:
+  - family-names: Kolpakov
+    given-names: Alexander
+  - family-names: Werman
+    given-names: Michael
+  - family-names: Levin
+    given-names: Judah
 preferred-citation:
   type: article
   title: "An Approach to Robust ICP Initialization"

@@ -1,224 +1,110 @@
 <p align="center">
-  <img src="einit_docs/einit.png" alt="einit logo" height="320"/>
+  <img src="https://raw.githubusercontent.com/sashakolpakov/einit/main/einit_docs/einit.png" alt="einit" height="200">
 </p>
 
-<h1 align="center">Fast and Robust ICP Initialization</h1>
+# einit
 
-<p align="center">
-  <a href="https://opensource.org/licenses/MIT">
-    <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"/>
-  </a>
-  <a href="https://www.python.org/downloads/">
-    <img src="https://img.shields.io/badge/python-3.6+-blue.svg" alt="Python 3.6+"/>
-  </a>
-  <a href="https://pypi.org/project/einit/">
-    <img src="https://img.shields.io/pypi/v/einit.svg" alt="PyPI"/>
-  </a>
-  <a href="https://pepy.tech/projects/einit">
-    <img src="https://static.pepy.tech/personalized-badge/einit?period=monthly&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads%2Fmonth" alt="PyPI Downloads">
-  </a>
-  <a href="https://github.com/sashakolpakov/einit/actions/workflows/pylint.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/sashakolpakov/einit/pylint.yml?branch=main&label=CI&logo=github" alt="CI"/>
-  </a>
-  <a href="https://github.com/sashakolpakov/einit/actions/workflows/deploy_docs.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/sashakolpakov/einit/deploy_docs.yml?branch=main&label=Docs&logo=github" alt="Docs"/>
-  </a>
-  <a href="https://sashakolpakov.github.io/einit/">
-    <img src="https://img.shields.io/website-up-down-green-red/https/sashakolpakov.github.io/einit?label=API%20Documentation" alt="Docs Status"/>
-  </a>
-</p>
+[![PyPI](https://img.shields.io/pypi/v/einit.svg)](https://pypi.org/project/einit/)
+[![CI](https://github.com/sashakolpakov/einit/actions/workflows/pylint.yml/badge.svg)](https://github.com/sashakolpakov/einit/actions/workflows/pylint.yml)
+[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/sashakolpakov/einit/blob/main/LICENSE)
 
+**einit estimates a starting pose for 3D point cloud registration.** It accepts two unordered point sets, which can differ in size, and returns a 4×4 matrix that maps the source into the target frame. Use it to initialize rigid iterative closest point (ICP) refinement. NumPy and SciPy are the only runtime dependencies.
 
+[API reference](https://sashakolpakov.github.io/einit/api.html) · [Examples and benchmark](https://github.com/sashakolpakov/einit/tree/main/einit_examples) · [Release notes](https://github.com/sashakolpakov/einit/blob/main/CHANGELOG.md)
 
-**einit** provides fast and robust initialization for 3D point cloud alignment using ellipsoid analysis. It computes initial transformations by analyzing the ellipsoids of inertia of point clouds and uses KD-tree correspondence recovery for robustness to real-world scenarios.
+## Quick start
 
-## Key Features
-
-- **Fast**: < 1ms for 1000 points
-- **Accurate**: Often achieves excellent alignment without iterative refinement
-- **OpenCV compatible**: Returns standard 4×4 transformation matrices
-- **Robust**: Handles noise, partial overlap, and permuted point clouds
-- **Permutation invariant**: Results are identical regardless of point ordering
-- **Feature-augmented**: Optional per-point features (RGB, intensity, normals) break geometric degeneracy for symmetric shapes
-- **Configurable**: Adjustable parameters for different use cases
-- **Simple API**: One function call to get results
-
-## Quick Start
+```sh
+python -m pip install --upgrade einit
+```
 
 ```python
 import numpy as np
 from einit import register_ellipsoid
 
-# Your point clouds (N x 3 arrays)
-src_points = np.random.randn(1000, 3)
-dst_points = src_points @ R + t  # Apply some transformation
+rng = np.random.default_rng(42)
+src = rng.normal(size=(700, 3)) * [4, 2, 1]
+R = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+dst = rng.permutation(src @ R.T + [1, 2, 3])
 
-# Get the transformation matrix
-T = register_ellipsoid(src_points, dst_points)
-print(T)  # 4x4 homogeneous transformation matrix
-
-# With custom parameters for robustness control
-T = register_ellipsoid(
-    src_points, dst_points,
-    max_correspondence_distance=0.1,  # Maximum distance for valid correspondences
-    min_inlier_fraction=0.7,          # Require 70% valid correspondences
-    leafsize=8                        # Smaller KD-tree leaf size
-)
-
-# With per-point features (e.g. RGB colour or LiDAR intensity)
-# Features break geometric degeneracy for symmetric shapes (spheres, cubes)
-src_rgb = np.random.rand(1000, 3)   # RGB colour per point
-perm = np.random.permutation(1000)
-dst_points_shuf = dst_points[perm]  # shuffle destination cloud
-dst_rgb = src_rgb[perm]             # carry the same colours along
-T = register_ellipsoid(
-    src_points, dst_points_shuf,
-    src_features=src_rgb,
-    dst_features=dst_rgb,
-    feature_weight=1.0               # 0.0 = geometry only; typical range 0.1–1.0
-)
+T, info = register_ellipsoid(src, dst, mode="auto", positive_only=True, return_info=True)
+aligned = src @ T[:3, :3].T + T[:3, 3]
+print(info.method, info.success, info.inlier_fraction)
+np.testing.assert_allclose(aligned, src @ R.T + [1, 2, 3], atol=1e-9)
 ```
 
-## Installation
+For just the matrix, call `T = register_ellipsoid(src, dst)`. The 0.1.0 name `ellipsoid_init_icp(src, dst)` also works. **Set `positive_only=True` for physical camera or scanner poses.** The default allows reflections for compatibility.
 
-There are multiple installation options. One of them is to install the current release from PyPI:
+## Which mode should I use?
 
-```bash
-pip install einit
-```
+| Mode | Best starting point | How it estimates the pose |
+|---|---|---|
+| `global` (default) | Two samples covering much the same object | Align principal axes and centroids, then score possible signs |
+| `local` | Views with different crops or occlusions | Add poses from pairs of local surface patches and compare them with global poses |
+| `auto` | Mixed workloads | Try global first and add local proposals if coverage, score or separation is weak |
 
-Another option is to install most recent builds directly from GitHub:
-
-```bash
-pip install git+https://github.com/sashakolpakov/einit.git
-```
-
-For development or testing:
-```bash
-pip install "einit[test] @ git+https://github.com/sashakolpakov/einit.git@main"  # Includes matplotlib, pytest
-pip install "einit[all] @ git+https://github.com/sashakolpakov/einit.git@main"   # Everything including docs
-```
-
-Or clone and install locally:
-```bash
-git clone https://github.com/sashakolpakov/einit.git
-cd einit
-pip install -e .[test]  # Editable install with test dependencies
-```
-
-## Performance
-
-Real-world performance on test datasets:
-
-| Dataset | Points | RMSE  | Time             |
-|---------|--------|-------|------------------|
-| Sphere  | 1500   | 0.035 | 0.006 ± 0.002 ms |  
-| Cube    | 3375   | 0.025 | 0.010 ± 0.008 ms |
-| Bunny   | 992    | 0.02  | 0.047 ± 0.021 ms |
-
-*With 0.01-0.02 standard Gaussian noise and partial overlap*
-
-## Algorithm
-
-The algorithm works by:
-
-1. **Centering** point clouds at their centroids
-2. **Computing** ellipsoids of inertia via eigendecomposition (optionally augmented with per-point features)
-3. **Searching** through 8 reflection combinations using KD-tree correspondence recovery
-4. **Filtering** candidates by the minimum inlier fraction
-5. **Ranking** candidates by summed squared spatial distances, capping each distance at the correspondence threshold. This gives close matches more weight and limits the influence of missing points.
-6. **Returning** a 4×4 transformation matrix
-
-KD-tree correspondence recovery makes the algorithm robust to point cloud permutations, partial overlaps, and outliers without assuming that points at the same array indices correspond to each other.
-
-When per-point features are supplied (`src_features`, `dst_features`, `feature_weight > 0`), the spatial covariance is augmented by a spatial-feature cross-covariance term:
-
-```
-E_aug = P^T P  +  feature_weight * trace_ratio * (P^T F)(P^T F)^T
-```
-
-This biases the principal axes toward directions where features vary most, breaking eigenvalue degeneracy for symmetric shapes (spheres, cubes, cylinders). The KD-tree step also runs in feature-augmented space so that feature similarity guides nearest-neighbour selection. Features are normalised to keep `feature_weight` dimensionless and dataset-independent.
-
-## OpenCV Integration
+For cropped scans, matching the observed centroids can yield a poor translation even at the correct rotation. The local method estimates translation from matched patch midpoints. It costs more and needs enough points to estimate stable surface normals.
 
 ```python
-import cv2
-from einit import register_ellipsoid
-
-# Get initial transformation
-T_init = register_ellipsoid(src, dst)
-
-# Refine alignment with OpenCV 
-src_aligned = apply_transform(src, T_init)
-retval, T_refined, inliers = cv2.estimateAffine3D(
-    src_aligned.astype(np.float32), 
-    dst.astype(np.float32)
+# Convert the example clouds from centimeters to meters. Distances below are meters.
+T, info = register_ellipsoid(
+    src * 0.01, dst * 0.01, mode="local", positive_only=True, local_radius=0.025,
+    max_correspondence_distance=0.005, min_inlier_fraction=0.5,
+    return_info=True,
 )
 ```
 
-## Examples and Testing
+Omit the distances for automatic estimates. Start with the defaults and adjust for the sampling density and scale of your scans. A pose passes the inlier requirement when a sufficient fraction of source points has a nearby target. If none pass, einit returns the lowest-cost available pose and `info.success` is false. Check the diagnostics before using the pose. Repeated structures and symmetric objects can give plausible but incorrect alignments.
 
-### Running Examples
+## RGB, intensity and other invariant channels
 
-The `einit_examples/` directory contains demonstrations and visualizations:
+Provide matching feature columns for the two clouds. Keep each feature row attached to its own point when you shuffle or subsample.
 
-**Interactive Jupyter Notebook:**
-```bash
-jupyter notebook einit_examples/visual_tests.ipynb
-```
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](
-  https://colab.research.google.com/github/sashakolpakov/einit/blob/main/einit_examples/visual_tests.ipynb
+```python
+colors = rng.random((len(src), 3))
+order = rng.permutation(len(src))
+target = (src @ R.T + [1, 2, 3])[order]
+T = register_ellipsoid(
+    src, target, src_features=colors, dst_features=colors[order],
+    feature_weight=1.0, positive_only=True,
 )
-Comprehensive visual demonstrations including sphere, cube, and Stanford bunny alignments with performance analysis.
-
-**Permutation Invariance Test:**
-```bash
-python einit_examples/point_reoder_test.py
-```
-Demonstrates that einit correctly handles randomly permuted point clouds.
-
-**Partial Overlap Test:**
-```bash
-python einit_examples/rand_overlap_test.py
-```
-Tests algorithm robustness with randomized partial overlap scenarios using the Stanford bunny.
-
-**Bounding Box Overlap Test:**
-```bash
-python einit_examples/bbox_overlap_test.py
-```
-Evaluates performance on the Stanford bunny with geometric bounding box constraints.
-
-> **Note**: Unlike randomized overlaps, this is a known failure mode of the algorithm. Low success rate is expected.
-
-**Feature Matching Diagnostic:**
-```bash
-python einit_examples/cube_feature_matching.py
-```
-Four-panel diagnostic visualisation showing how RGB face colours break the cube's 48-fold geometric symmetry. Produces eigenvalue spectra, per-candidate RMSE/inlier plots, and side-by-side alignment results comparing geometry-only vs feature-augmented registration.
-
-### Running Tests
-
-The `einit_tests/` directory contains comprehensive test suites validating core functionality:
-
-```bash
-# All tests
-pytest einit_tests/ -v
-
-# Specific test categories
-pytest einit_tests/test_einit.py -v              # Core algorithm tests
-pytest einit_tests/test_integration.py -v        # Integration and robustness tests
-pytest einit_tests/test_features.py -v           # Feature-augmented benchmarks
 ```
 
-**Test Coverage:**
-- **Core Algorithm Tests** (`test_einit.py`): Basic functionality, permutation invariance, noise robustness, and Stanford bunny dataset validation
-- **Integration Tests** (`test_integration.py`): End-to-end pipeline testing with real-world scenarios
-- **Feature Tests** (`test_features.py`): Three real-world feature scenarios (Stanford bunny with LiDAR intensity, hemisphere-flip sphere, coloured cube), a feature-weight sweep, and API-level validation tests
+The feature path keeps geometry-only candidates and adds orientations from spatial–feature moments. It scales standardized feature coordinates with the target's spatial extent. Raw normal vectors rotate between frames, so avoid passing their XYZ components as invariant channels. Set `feature_weight=0` to ignore features.
 
-## Documentation
+## Benchmark and interactive viewer
 
-More comprehensive [documentation](https://sashakolpakov.github.io/einit/) is available. 
+From a source checkout with Python 3.9 or later, run the following commands. The first run downloads the [Stanford Bunny archive](https://graphics.stanford.edu/data/3Dscanrep/) to `~/.cache/einit`. Use `--archive /path/to/bunny.tar.gz` for an offline run.
+
+```sh
+python -m pip install -e ".[test]"
+python -m einit_examples.benchmark_registration --seeds 45 46 --csv results.csv
+python -m einit_examples.registration_viewer --output viewer.html
+```
+
+Open `viewer.html` locally to rotate the scans and compare initial and refined poses. The [notebook](https://colab.research.google.com/github/sashakolpakov/einit/blob/main/einit_examples/visual_tests.ipynb) includes additional visual experiments.
+
+In our 0.2.0 run, 15 pairs of raw scans had at least 50% estimated coverage in each direction. We tested both directions with 3,000 points per scan and 25 trimmed rigid ICP updates. Success required less than 5° of rotation error and less than 5 mm of displacement at the source centroid.
+
+| Initializer | Seed 45 | Seed 46 |
+|---|---:|---:|
+| Global | 0/30 | 0/30 |
+| Local | 23/30 | 25/30 |
+| Auto | 23/30 | 25/30 |
+
+Automatic mode chose local proposals in every direction in these two samples. The seeds resample the same object. These results illustrate view-dependent cropping on one dataset. They do not predict accuracy on other shapes. [See the protocol and limitations](https://github.com/sashakolpakov/einit/blob/main/einit_examples/README.md).
+
+## Development
+
+```sh
+git clone https://github.com/sashakolpakov/einit.git
+cd einit
+python -m pip install -e ".[all]"
+python -m pytest einit_tests
+python -m sphinx -W -b html einit_docs einit_docs/_build/html
+```
+
+Set `EINIT_BUNNY_ARCHIVE` to a local archive or `EINIT_OFFLINE=1` to skip dataset tests when no cached archive is available. The OpenCV integration test requires the `opencv`, `test` or `all` extra.
 
 ## Authors
 
@@ -228,7 +114,7 @@ More comprehensive [documentation](https://sashakolpakov.github.io/einit/) is av
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) file for details.
+MIT License - see [LICENSE](https://github.com/sashakolpakov/einit/blob/main/LICENSE) file for details.
 
 ## Acknowledgement
 
